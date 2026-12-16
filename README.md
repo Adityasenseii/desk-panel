@@ -88,17 +88,23 @@ In the app: Settings › Devices › **Find devices on my network**. This search
 **Weather**
 - Search for your city.
 
-## 5. Voice assistant ("Hey Jarvis")
+## 5. Voice assistant ("Jarvis")
 
 Settings › Voice:
 
-1. Turn on **Listen for "Hey Jarvis"** and allow the microphone.
-2. Say "Hey Jarvis". The **Heard** bar should pass the mark. Raise **Sensitivity** if it misses you, lower it if it triggers by itself.
-3. Say "Hey Jarvis", wait for the listening ring, then say the command.
+1. Turn on **Listen for the wake word** and allow the microphone. The wake word is **Jarvis**; you can switch to **Hey Jarvis**, which is the most reliable.
+2. Say "Jarvis". The **Heard** bar should pass the mark. Raise **Sensitivity** if it misses you, lower it if it triggers by itself.
+3. Say "Jarvis", pause until the listening ring appears, then say the command. Saying it in one breath ("Jarvis movie mode") won't wake it.
 
 The wake word runs on the phone with the open-source openWakeWord model: no account, no key, nothing sent anywhere. After it, Android's speech recognition hears the command, and the phone works out what to do.
 
 Calendar: Settings › Today page › **Use the phone's calendar**. Events and reminders you add by voice go into your Google Calendar on the phone, and the Today page shows every calendar on the phone.
+
+**Making plain "Jarvis" reliable.** The built-in model was trained on "Hey Jarvis", so plain "Jarvis" is caught only about half the time. To fix that, train a model for the word "jarvis" (free, about an hour, all in the browser):
+1. Open the Colab notebook from this guide: https://community.home-assistant.io/t/colab-notebooks-to-train-your-custom-openwakeword-or-microwakeword/1026635 (use the openWakeWord one).
+2. Set the wake word to `jarvis`, choose Runtime › Run all, and wait. Download the `.onnx` file it makes.
+3. Rename it to `jarvis.onnx`. On GitHub, open `www/wake/` in this repo, choose Add file › Upload files, and upload it. A new APK builds by itself.
+4. Install the new APK. The app uses `jarvis.onnx` automatically when the wake word is set to Jarvis.
 
 Optional smart answers: paste a free Gemini key (aistudio.google.com › Get API key) in Settings › Voice. It's only used for requests the phone can't understand on its own, such as general questions or unusual wording.
 

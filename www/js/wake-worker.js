@@ -11,7 +11,7 @@ ort.env.wasm.wasmPaths = BASE + 'vendor/ort/';
 
 const CHUNK = 1280;          // 80 ms
 let mel, emb, ww, ready = false;
-let threshold = 0.5, cooldownUntil = 0, warm = 0;
+let threshold = 0.5, cooldownUntil = 0, warm = 0, nIn = 16, modelName = 'hey_jarvis_v0.1';
 let raw = new Float32Array(CHUNK + 480);
 let melBuf = [];             // rows of 32 floats
 let feat = [];               // rows of 96 floats (last 16 kept)
@@ -33,20 +33,24 @@ async function embed(windows) {                     // windows: array of 76-row 
   return res;
 }
 async function score() {
-  const x = new Float32Array(16 * 96);
-  feat.slice(-16).forEach((r, i) => x.set(r, i * 96));
-  const out = await ww.run({ [ww.inputNames[0]]: new ort.Tensor('float32', x, [1, 16, 96]) });
+  const x = new Float32Array(nIn * 96);
+  feat.slice(-nIn).forEach((r, i) => x.set(r, i * 96));
+  const out = await ww.run({ [ww.inputNames[0]]: new ort.Tensor('float32', x, [1, nIn, 96]) });
   return out[ww.outputNames[0]].data[0];
 }
 
 async function init(opts) {
   const o = { executionProviders: ['wasm'] };
-  [mel, emb, ww] = await Promise.all(['melspectrogram', 'embedding_model', 'hey_jarvis_v0.1'].map(f => ort.InferenceSession.create(BASE + 'wake/' + f + '.onnx', o)));
+  // A model trained for plain "Jarvis" is used when wake/jarvis.onnx exists; otherwise the built-in "Hey Jarvis" model.
+  modelName = 'hey_jarvis_v0.1';
+  if (opts && opts.phrase === 'jarvis') { try { const r = await fetch(BASE + 'wake/jarvis.onnx', { method: 'HEAD' }); if (r.ok) modelName = 'jarvis'; } catch (e) {} }
+  [mel, emb, ww] = await Promise.all(['melspectrogram', 'embedding_model', modelName].map(f => ort.InferenceSession.create(BASE + 'wake/' + f + '.onnx', o)));
+  try { const d = ww.inputMetadata && ww.inputMetadata[0] && ww.inputMetadata[0].shape; if (d && typeof d[1] === 'number') nIn = d[1]; } catch (e) {}
   reset();
   // Same start-up state as openWakeWord: 76 rows of ones, and features from 10 s of silence.
   const silent = await melspec(new Float32Array(16000 * 10));
   const wins = []; for (let i = 0; i + 76 <= silent.length; i += 8) wins.push(silent.slice(i, i + 76));
-  feat = (await embed(wins.slice(-16)));
+  feat = (await embed(wins.slice(-Math.max(16, nIn))));
   if (opts && opts.threshold) threshold = opts.threshold;
   ready = true;
 }
@@ -57,7 +61,7 @@ async function process(chunk) {
   raw.copyWithin(0, CHUNK); raw.set(chunk, 480);
   const rows = await melspec(raw);
   melBuf.push(...rows); if (melBuf.length > 970) melBuf = melBuf.slice(-970);
-  feat.push((await embed([melBuf.slice(-76)]))[0]); if (feat.length > 16) feat = feat.slice(-16);
+  feat.push((await embed([melBuf.slice(-76)]))[0]); if (feat.length > nIn) feat = feat.slice(-nIn);
   const s = await score();
   if (warm < 5) { warm++; return 0; }          // first predictions are ignored, as in openWakeWord
   return s;
@@ -65,7 +69,7 @@ async function process(chunk) {
 
 self.onmessage = e => {
   const m = e.data;
-  if (m.type === 'init') { init(m).then(() => postMessage({ type: 'ready' }), err => postMessage({ type: 'error', error: String(err && err.message || err) })); return; }
+  if (m.type === 'init') { init(m).then(() => postMessage({ type: 'ready', model: modelName }), err => postMessage({ type: 'error', error: String(err && err.message || err) })); return; }
   if (m.type === 'threshold') { threshold = m.value; return; }
   if (m.type === 'reset') { reset(); return; }
   if (m.type === 'audio' && ready) {

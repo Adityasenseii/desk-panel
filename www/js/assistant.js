@@ -1,5 +1,5 @@
 'use strict';
-/* The assistant: "Hey Jarvis" wake word, speech, and commands.
+/* The assistant: "Jarvis" wake word, speech, and commands.
    Commands are understood on the phone first (instant, works offline). Anything it can't
    understand goes to Gemini if you added a free key in Settings › Voice. */
 
@@ -274,7 +274,7 @@ async function listen(fromWake, typed) {
     const r = await SR.start({ language: 'en-IN', maxResults: 3, partialResults: false, popup: false });
     const heard = (r && r.matches && r.matches[0]) || '';
     if (!v.classList.contains('open')) { Wake.resume(); return; }
-    if (!heard) { voiceShow('Didn’t catch that', '', ''); v.classList.add('done'); vTimers.push(setTimeout(() => { closeVoice(); Wake.resume(); }, 1800)); return; }
+    if (!heard) { voiceShow('Didn’t catch that', '', ''); v.classList.add('done'); vTimers.push(setTimeout(() => { closeVoice(); Wake.resume(); }, 1200)); return; }
     handle(heard);
   } catch (e) { voiceShow('Didn’t catch that', '', /no match|didn.t understand|7|11/i.test(String(e && e.message)) ? '' : explain(e)); v.classList.add('done'); vTimers.push(setTimeout(() => { closeVoice(); Wake.resume(); }, 2500)); }
 }
@@ -295,10 +295,12 @@ function checkReminders() {
   if (changed) { cfg.reminders = cfg.reminders.filter(r => !r.fired || now - r.at < 864e5); Store.save(); }
 }
 
-/* ================= Wake word: "Hey Jarvis", detected on the phone ================= */
+/* ================= Wake word: "Jarvis" (or "Hey Jarvis"), detected on the phone ================= */
 const Wake = {
-  worker: null, ready: false, ctx: null, stream: null, node: null, active: false, busy: false, err: '', peak: 0, paused: false,
-  threshold: () => clamp(1.05 - cfg.voice.sens, 0.15, 0.95),
+  worker: null, ready: false, model: '', ctx: null, stream: null, node: null, active: false, busy: false, err: '', peak: 0, paused: false,
+  /* "Jarvis" on its own scores lower on the model than "Hey Jarvis", so it triggers at a lower point. */
+  /* A dedicated "Jarvis" model (wake/jarvis.onnx) is scored like "Hey Jarvis". */
+  threshold: () => cfg.voice.phrase === 'hey' || Wake.model === 'jarvis' ? clamp(1.05 - cfg.voice.sens, 0.15, 0.95) : clamp(0.72 - cfg.voice.sens * 0.75, 0.06, 0.6),
   initWorker() {
     if (this.worker) return this.readyP;
     this.worker = new Worker('js/wake-worker.js');
@@ -306,13 +308,13 @@ const Wake = {
       const to = setTimeout(() => rej(new Error('The wake word engine took too long to start.')), 45000);
       this.worker.onmessage = e => {
         const m = e.data;
-        if (m.type === 'ready') { clearTimeout(to); this.ready = true; res(); }
+        if (m.type === 'ready') { clearTimeout(to); this.ready = true; this.model = m.model; this.setThreshold(); res(); }
         else if (m.type === 'error') { clearTimeout(to); this.err = m.error; if (!this.ready) rej(new Error(m.error)); }
         else if (m.type === 'score') this.peak = Math.max(this.peak * 0.96, m.score);
         else if (m.type === 'wake') { this.peak = Math.max(this.peak, m.score); if (this.active && !$('#voice').classList.contains('open')) listen(true); }
       };
     });
-    this.worker.postMessage({ type: 'init', threshold: this.threshold() });
+    this.worker.postMessage({ type: 'init', threshold: this.threshold(), phrase: cfg.voice.phrase });
     return this.readyP;
   },
   async openMic() {
@@ -348,6 +350,7 @@ const Wake = {
   async pause() { if (!this.active) return; this.active = false; this.paused = true; await this.closeMic(); },
   async resume() { if (!this.paused || !cfg.voice.wake) return; this.paused = false; await this.start(); },
   async stop() { this.paused = false; this.active = false; await this.closeMic(); renderAll(); },
+  async reload() { const on = this.active || this.paused; await this.stop(); if (this.worker) this.worker.terminate(); this.worker = null; this.ready = false; this.model = ''; if (on && cfg.voice.wake) await this.start(); },
   setThreshold() { if (this.worker) this.worker.postMessage({ type: 'threshold', value: this.threshold() }); }
 };
 document.addEventListener('visibilitychange', () => {

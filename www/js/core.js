@@ -30,6 +30,7 @@ const ACCENTS = { mist: ['Mist', '#a9bccd'], ivory: ['Ivory', '#e4dfd5'], sage: 
 const PANEL_TYPES = { led: 'LED strip', bulb: 'Bulb', monitor: 'Monitor', proj: 'Projector', timer: 'Focus timer', weather: 'Weather' };
 const INFO_WIDGETS = { agenda: 'Calendar', tasks: 'Tasks', news: 'Headlines', markets: 'Markets', weather: 'Weather' };
 /* clock fonts: [label, css family, weight] */
+const WAKE_PHRASE = () => cfg.voice.phrase === 'hey' ? 'Hey Jarvis' : 'Jarvis';
 const CLOCK_FONTS = { tall: ['Tall', "'Oswald', sans-serif", 220], slim: ['Slim', "'Manrope', sans-serif", 200], fine: ['Fine', "'Big Shoulders', sans-serif", 160], classic: ['Classic', "'Fraunces', serif", 260] };
 
 const defMode = (name, o) => ({ id: uid(), name, led: { act: 'keep', color: '#ffd2a0', fx: 'Aurora', bri: 50 }, bulb: { act: 'keep', k: 2700, color: '#ff9a4d', scene: 6, bri: 50 }, monitor: { act: 'keep', bri: 60 }, proj: { act: 'keep', vol: 30 }, timer: false, ...o });
@@ -65,7 +66,7 @@ const DEFAULT_CFG = () => ({
   home: { panels: ['led', 'bulb', 'monitor', 'proj'], modes: ['focus', 'evening', 'off'], next: true, weather: true, today: true },
   info: { widgets: ['agenda', 'tasks', 'news', 'markets', 'weather'] },
   modes: defaultModes(),
-  voice: { wake: false, sens: 0.55, speak: true, ai: { key: '', model: 'gemini-flash-latest' } },
+  voice: { wake: false, phrase: 'jarvis', sens: 0.55, speak: true, ai: { key: '', model: 'gemini-flash-latest' } },
   auto: { sunset: '', bedtime: '', meeting: true },
   prefs: { idle: 45, nightFrom: '23:00', nightTo: '07:00', h24: false, ampm: true, focus: 25, accent: 'mist', level: 'fill', tapOutside: true, haptics: true, clockFont: 'tall' },
   fav: { colors: ['#ffd2a0', '#ff9a4d', '#ffffff', '#a8c8ff', '#4d6bff', '#a46bff', '#ff4f7b', '#ff3b1f'], effects: ['Solid', 'Breathe', 'Aurora', 'Colorloop', 'Rainbow', 'Fire 2012', 'Pacifica', 'Candle'] }

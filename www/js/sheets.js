@@ -217,12 +217,13 @@ const SEC = {
         ${resDiv('sym')}<p class="note">Prices from Yahoo Finance. Indian stocks end in .NS (NSE) or .BO (BSE).</p></div>`;
   },
   voice() {
-    const st = !cfg.voice.wake ? 'Off' : Wake.active ? 'Listening for “Hey Jarvis”' : Wake.busy ? 'Starting…' : (Wake.err || 'Not running');
+    const st = !cfg.voice.wake ? 'Off' : Wake.active ? 'Listening for “' + WAKE_PHRASE() + '”' : Wake.busy ? 'Starting…' : (Wake.err || 'Not running');
     return `<div class="group"><div class="gt">Wake word</div>
-        ${row('Listen for “Hey Jarvis”', tgl('voice-wake', cfg.voice.wake, 'Wake word'), esc(st))}
+        ${row('Listen for the wake word', tgl('voice-wake', cfg.voice.wake, 'Wake word'), esc(st))}
+        <div class="lab">Wake word</div>${seg('wake-phrase', [['jarvis', 'Jarvis'], ['hey', 'Hey Jarvis']], cfg.voice.phrase)}
         ${slider('voice-sens', 'Sensitivity')}
-        <div class="meter"><span>Heard</span><i data-live="wakepeak" style="--p:0%"></i><em class="note">Say “Hey Jarvis” to test. The bar should pass the mark.</em></div>
-        <p class="note">Detected on the phone with open-source openWakeWord: no account, no key, and no audio leaves the phone until you speak a command. Say “Hey Jarvis”, wait for the ring, then speak. Higher sensitivity hears you from further away but may trigger by mistake.</p></div>
+        <div class="meter"><span>Heard</span><i data-live="wakepeak" style="--p:0%"></i><em class="note">Say “${WAKE_PHRASE()}” to test. The bar should pass the mark.</em></div>
+        <p class="note">Detected on the phone with open-source openWakeWord: no account, no key, and no audio leaves the phone until you speak a command. Say “${WAKE_PHRASE()}”, pause until the ring, then speak. ${cfg.voice.phrase === 'jarvis' && Wake.model !== 'jarvis' ? 'The built-in model is trained on “Hey Jarvis”, so plain “Jarvis” is caught only about half the time and can wake on similar words. Add a model trained for “Jarvis” (see the README) to make it reliable.' : ''} Higher sensitivity hears you from further away but may trigger by mistake.</p></div>
       <div class="group"><div class="gt">Smart answers (optional)</div>
         ${field('voice.ai.key', 'Gemini API key', cfg.voice.ai.key, 'Paste your key', 'password', 'Free at aistudio.google.com › Get API key. Used only when the phone cannot understand a request itself, such as general questions or unusual wording. Commands like modes, lights, timers, reminders, tasks and calendar work without it.')}
         <div class="btnrow"><button class="btn" data-a="ai-test">Test</button></div>${resDiv('ai')}</div>
@@ -448,6 +449,7 @@ const A = {
     try { sheet.cals = (await PL.DeskSystem.listCalendars()).calendars; } catch (e) {}
     setRes('caldev', `Connected · ${L.cal.events.length} events in the next week.`, 'ok');
   },
+  'wake-phrase': el => { cfg.voice.phrase = el.dataset.k; Store.save(); return Wake.reload(); },
   'cal-pick': el => { cfg.calendar.calId = +el.dataset.k; Store.save(); },
   'clock-font': el => { cfg.prefs.clockFont = el.dataset.k; Store.save(); applyLook(); },
   'task-tog': el => { const x = cfg.tasks.find(t => t.id === el.dataset.k); if (x) { x.done = !x.done; Store.save(); } },

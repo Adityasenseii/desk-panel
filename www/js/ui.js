@@ -78,7 +78,7 @@ function renderHome() {
     line = `<button class="nx${soon ? ' soon' : ''}" data-a="today">${soon ? '<span class="dot acc"></span>' : ''}<span class="ttl">${esc(e.title || 'Busy')}</span><span class="dim">${when}</span></button>`;
   } else if (cfg.home.next && hasCal()) line = `<div class="nx"><span class="dim">Nothing else today</span></div>`;
   const wx = cfg.home.weather && L.wx ? `<span class="dim"> · </span>${L.wx.t}°` : '';
-  const voice = cfg.voice.wake && Wake.active ? `<span class="dot acc"></span>Say “Hey Jarvis”` : cfg.voice.wake && Wake.err ? '<span class="dot warn"></span>Voice off · tap' : 'Voice';
+  const voice = cfg.voice.wake && Wake.active ? `<span class="dot acc"></span>Say “${WAKE_PHRASE()}”` : cfg.voice.wake && Wake.err ? '<span class="dot warn"></span>Voice off · tap' : 'Voice';
   $('#homeL').innerHTML = `
     <div class="clockwrap" data-a="clock"><div class="big-t num">${t.hm}${t.ap ? `<small>${t.ap}</small>` : ''}</div></div>
     <div class="big-d">${dateLine(d)}${wx}</div>
@@ -196,7 +196,7 @@ function renderToday() {
     const open = cfg.tasks.filter(x => !x.done), done = cfg.tasks.filter(x => x.done);
     const item = x => `<button class="task${x.done ? ' done' : ''}" data-a="task-tog" data-k="${x.id}"><i></i><span>${esc(x.text)}</span></button>`;
     const body = `<form class="taskadd" data-form="task"><input data-f="_task" placeholder="Add a task" enterkeyhint="done" autocomplete="off"></form>` +
-      (open.length ? open.map(item).join('') : '<div class="empty">Nothing to do. Say “Hey Jarvis, add … to my list”.</div>') +
+      (open.length ? open.map(item).join('') : '<div class="empty">Nothing to do. Say “Jarvis”, then “add … to my list”.</div>') +
       (done.length ? `<div class="sub">Done<button class="link" data-a="task-clear">Clear</button></div>` + done.slice(0, 6).map(item).join('') : '');
     parts.push(col('c-tasks', 'Tasks', body, open.length ? `<em>${open.length}</em>` : ''));
   }
