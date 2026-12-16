@@ -1,0 +1,6 @@
+fastapi==0.168.1
+uvicorn==0.57.0
+httpx==0.29.0
+monitorcontrol==4.2.0
+pychromecast==14.1.1
+androidtvremote2==0.3.3

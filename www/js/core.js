@@ -1,0 +1,166 @@
+'use strict';
+/* Core: helpers, settings storage, network layer. */
+
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const pad = n => String(n).padStart(2, '0');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const toM = t => { const [h, m] = String(t || '0:0').split(':').map(Number); return h * 60 + m; };
+const nowM = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+const uid = () => Math.random().toString(36).slice(2, 9);
+
+const CAP = window.Capacitor;
+const IS_APP = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
+const PL = (CAP && CAP.Plugins) || {};
+
+/* ---------- Colour ---------- */
+const hex2rgb = h => { h = String(h || '#000').replace('#', ''); if (h.length === 3) h = [...h].map(c => c + c).join(''); const n = parseInt(h, 16) || 0; return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const rgb2hex = c => '#' + c.slice(0, 3).map(x => clamp(Math.round(x), 0, 255).toString(16).padStart(2, '0')).join('');
+function hsv2rgb(h, s, v) { const f = n => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); }; return [f(5), f(3), f(1)].map(x => Math.round(x * 255)); }
+function rgb2hsv([r, g, b]) { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; let h = 0; if (d) { if (mx === r) h = ((g - b) / d) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4; h *= 60; if (h < 0) h += 360; } return [h, mx ? d / mx : 0, mx]; }
+function k2rgb(k) { const t = k / 100; let r, g, b; if (t <= 66) { r = 255; g = 99.47 * Math.log(t) - 161.12; b = t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04; } else { r = 329.7 * Math.pow(t - 60, -0.1332); g = 288.12 * Math.pow(t - 60, -0.0755); b = 255; } return [r, g, b].map(x => clamp(Math.round(x), 0, 255)); }
+const pct255 = v => Math.round((v || 0) / 255 * 100);
+const to255 = p => Math.round(p / 100 * 255);
+const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + pad(s % 60); };
+
+/* ---------- Settings ---------- */
+const ACCENTS = { mist: ['Mist', '#a9bccd'], ivory: ['Ivory', '#e4dfd5'], sage: ['Sage', '#a8b89f'], copper: ['Copper', '#c9926c'], champagne: ['Champagne', '#cdb894'], lilac: ['Lilac', '#b5a9cf'] };
+const PANEL_TYPES = { led: 'LED strip', bulb: 'Bulb', monitor: 'Monitor', proj: 'Projector', timer: 'Focus timer', weather: 'Weather' };
+const INFO_WIDGETS = { agenda: 'Calendar', news: 'Headlines', markets: 'Markets', weather: 'Weather' };
+const WAKE_WORDS = ['Jarvis', 'Computer', 'Bumblebee', 'Terminator', 'Porcupine'];
+
+const defMode = (name, o) => ({ id: uid(), name, led: { act: 'keep', color: '#ffd2a0', fx: 'Aurora', bri: 50 }, bulb: { act: 'keep', k: 2700, color: '#ff9a4d', scene: 6, bri: 50 }, monitor: { act: 'keep', bri: 60 }, proj: { act: 'keep', vol: 30 }, timer: false, ...o });
+function defaultModes() {
+  return [
+    defMode('Focus', { id: 'focus', led: { act: 'color', color: '#f3e3cc', fx: 'Aurora', bri: 40 }, bulb: { act: 'white', k: 4500, color: '#ffffff', scene: 15, bri: 85 }, monitor: { act: 'set', bri: 75 }, timer: true }),
+    defMode('Evening', { id: 'evening', led: { act: 'color', color: '#ff9a4d', fx: 'Aurora', bri: 40 }, bulb: { act: 'white', k: 2700, color: '#ff9a4d', scene: 6, bri: 45 }, monitor: { act: 'set', bri: 45 } }),
+    defMode('Movie', { id: 'movie', led: { act: 'sync', color: '#ff9a4d', fx: 'Aurora', bri: 70 }, bulb: { act: 'white', k: 2200, color: '#ff9a4d', scene: 18, bri: 10 }, monitor: { act: 'keep', bri: 0 } }),
+    defMode('Gaming', { id: 'gaming', led: { act: 'sync', color: '#7b5cff', fx: 'Aurora', bri: 95 }, bulb: { act: 'off', k: 2700, color: '#7b5cff', scene: 26, bri: 30 }, monitor: { act: 'set', bri: 90 } }),
+    defMode('Night', { id: 'night', led: { act: 'color', color: '#ff6a1f', fx: 'Candle', bri: 10 }, bulb: { act: 'white', k: 2200, color: '#ff6a1f', scene: 14, bri: 10 }, monitor: { act: 'set', bri: 20 } }),
+    defMode('Off', { id: 'off', led: { act: 'off', color: '#ffffff', fx: 'Solid', bri: 50 }, bulb: { act: 'off', k: 2700, color: '#ffffff', scene: 11, bri: 50 }, monitor: { act: 'keep', bri: 30 }, proj: { act: 'off', vol: 30 } })
+  ];
+}
+const DEFAULT_CFG = () => ({
+  v: 2,
+  demo: false,
+  wled: { host: '' },
+  hyperion: { host: '', port: 8090, token: '', instance: 0 },
+  hub: { url: '' },
+  bulb: { ip: '' },
+  monitor: { index: 0 },
+  tv: { ip: '', name: '' },
+  calendar: { ics: '' },
+  weather: { lat: null, lon: null, name: '' },
+  news: { feeds: [
+    { name: 'Top stories', url: 'https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en' },
+    { name: 'Technology', url: 'https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-IN&gl=IN&ceid=IN:en' }
+  ] },
+  markets: { symbols: [{ s: '^NSEI', n: 'Nifty 50' }, { s: '^BSESN', n: 'Sensex' }, { s: 'USDINR=X', n: 'USD / INR' }, { s: 'BTC-INR', n: 'Bitcoin' }] },
+  home: { panels: ['led', 'bulb', 'monitor', 'proj'], modes: ['focus', 'evening', 'off'], next: true, weather: true, today: true },
+  info: { widgets: ['agenda', 'news', 'markets', 'weather'] },
+  modes: defaultModes(),
+  voice: { wake: false, word: 'Jarvis', key: '', sens: 0.6, speak: true },
+  auto: { sunset: '', bedtime: '', meeting: true },
+  prefs: { idle: 45, nightFrom: '23:00', nightTo: '07:00', h24: false, ampm: true, focus: 25, accent: 'mist', level: 'fill', tapOutside: true, haptics: true },
+  fav: { colors: ['#ffd2a0', '#ff9a4d', '#ffffff', '#a8c8ff', '#4d6bff', '#a46bff', '#ff4f7b', '#ff3b1f'], effects: ['Solid', 'Breathe', 'Aurora', 'Colorloop', 'Rainbow', 'Fire 2012', 'Pacifica', 'Candle'] }
+});
+let cfg = DEFAULT_CFG();
+
+function deepMerge(a, b) {
+  for (const k in b) {
+    if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' && !Array.isArray(a[k])) deepMerge(a[k], b[k]);
+    else a[k] = b[k];
+  }
+  return a;
+}
+const Store = {
+  async load() {
+    let raw = null;
+    try { raw = PL.Preferences ? (await PL.Preferences.get({ key: 'cfg' })).value : localStorage.getItem('deskpanel.cfg'); } catch (e) {}
+    if (!raw) return false;
+    try {
+      const saved = JSON.parse(raw);
+      if (!saved.v || saved.v < 2) {               // migrate settings from the first version
+        delete saved.prefs; delete saved.fav; saved.v = 2;
+      }
+      cfg = deepMerge(DEFAULT_CFG(), saved);
+      return true;
+    } catch (e) { return false; }
+  },
+  _t: null,
+  save() {                                          // debounced, so sliders and typing do not hammer storage
+    clearTimeout(this._t);
+    this._t = setTimeout(async () => {
+      const raw = JSON.stringify(cfg);
+      try { PL.Preferences ? await PL.Preferences.set({ key: 'cfg', value: raw }) : localStorage.setItem('deskpanel.cfg', raw); } catch (e) {}
+    }, 250);
+  }
+};
+
+/* ---------- Feedback ---------- */
+const buzz = (style = 'LIGHT') => { if (cfg.prefs.haptics && PL.Haptics) PL.Haptics.impact({ style }).catch(() => {}); };
+let toastT;
+function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms); }
+const lastToast = {};
+function toastOnce(key, msg, every = 20000) { if (Date.now() - (lastToast[key] || 0) > every) { lastToast[key] = Date.now(); toast(msg); } }
+
+/* ---------- Network ----------
+   In the app, fetch() is patched by Capacitor to use the phone's native HTTP (no browser limits).
+   Opened in a browser from the PC hub, calls to home-network devices go through the hub's relay. */
+let RELAY = null;
+const isLan = h => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|127\.)/.test(h) || /^localhost(:|$)/.test(h) || /\.local(:|$)/.test(h);
+function viaRelay(url, method) {
+  if (!RELAY) return url;
+  const m = url.match(/^(https?):\/\/([^/?#]+)(.*)$/);
+  if (!m || m[2] === location.host) return url;
+  if (!isLan(m[2]) && (method !== 'GET' || /open-meteo\.com$/.test(m[2]))) return url;   // Open-Meteo allows browsers directly
+  return `${RELAY}/relay/${m[1]}/${m[2]}${m[3] && m[3].startsWith('/') ? m[3] : '/' + (m[3] || '')}`;
+}
+class NetError extends Error { constructor(msg, kind) { super(msg); this.kind = kind; } }
+async function http(url, { method = 'GET', body, headers = {}, timeout = 4000, text = false, retry = method === 'GET' ? 1 : 0 } = {}) {
+  const real = viaRelay(url, method);
+  const opts = { method, headers: { ...headers } };
+  if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const req = fetch(real, opts).then(async r => {
+        if (!r.ok) { let d = ''; try { const j = await r.clone().json(); d = j.detail || j.error || ''; } catch (e) {} throw new NetError(d || 'The device answered with error ' + r.status, 'http'); }
+        const tx = await r.text();
+        if (text) return tx;
+        try { return JSON.parse(tx); } catch (e) { return tx; }
+      });
+      const to = sleepMs(timeout).then(() => { throw new NetError('No answer within ' + (timeout / 1000) + ' s', 'timeout'); });
+      return await Promise.race([req, to]);
+    } catch (e) {
+      if (attempt >= retry || (e.kind === 'http')) throw e;
+      await sleepMs(250 + attempt * 400);
+    }
+  }
+}
+function explain(e) {
+  const m = String(e && e.message || e);
+  if (/Failed to fetch|NetworkError|Load failed|ERR_/i.test(m)) return IS_APP || RELAY ? 'Not reachable. Check the address and that it is on the same Wi-Fi.' : 'This preview cannot reach your network. Open the app from the PC hub or install the APK.';
+  return m;
+}
+const hostOnly = h => String(h || '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+const normHub = u => { let h = hostOnly(u); if (!h) return ''; if (!/:\d+$/.test(h)) h += ':8765'; return 'http://' + h; };
+const isIPish = h => /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(h) || /\.local(:\d+)?$/.test(h) || /^[a-z0-9-]+(:\d+)?$/i.test(h);
+
+const thr = {};
+function throttle(key, fn, ms = 120) {
+  const t = thr[key] || (thr[key] = { last: 0, timer: null });
+  t.fn = fn;
+  const now = Date.now();
+  if (now - t.last >= ms) { t.last = now; fn(); }
+  else if (!t.timer) t.timer = setTimeout(() => { t.timer = null; t.last = Date.now(); t.fn(); }, ms - (now - t.last));
+}
+
+/* ---------- Device health (shared by all connectors) ---------- */
+const Health = {};
+function healthOk(k) { Health[k] = { state: 'ok', msg: '', fails: 0, at: Date.now() }; }
+function healthFail(k, e) { const h = Health[k] || { fails: 0 }; Health[k] = { state: 'err', msg: explain(e), fails: (h.fails || 0) + 1, at: Date.now() }; }
+const healthState = k => (Health[k] && Health[k].state) || 'unknown';
+/* After repeated failures, poll less often so a device that is off does not slow the app down. */
+const pollDue = (k, base) => { const h = Health[k]; if (!h || h.state === 'ok') return true; const wait = Math.min(60000, base * Math.pow(2, Math.min(h.fails, 4))); return Date.now() - h.at > wait; };
