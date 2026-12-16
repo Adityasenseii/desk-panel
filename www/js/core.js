@@ -28,22 +28,23 @@ const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + 
 /* ---------- Settings ---------- */
 const ACCENTS = { mist: ['Mist', '#a9bccd'], ivory: ['Ivory', '#e4dfd5'], sage: ['Sage', '#a8b89f'], copper: ['Copper', '#c9926c'], champagne: ['Champagne', '#cdb894'], lilac: ['Lilac', '#b5a9cf'] };
 const PANEL_TYPES = { led: 'LED strip', bulb: 'Bulb', monitor: 'Monitor', proj: 'Projector', timer: 'Focus timer', weather: 'Weather' };
-const INFO_WIDGETS = { agenda: 'Calendar', news: 'Headlines', markets: 'Markets', weather: 'Weather' };
-const WAKE_WORDS = ['Jarvis', 'Computer', 'Bumblebee', 'Terminator', 'Porcupine'];
+const INFO_WIDGETS = { agenda: 'Calendar', tasks: 'Tasks', news: 'Headlines', markets: 'Markets', weather: 'Weather' };
+/* clock fonts: [label, css family, weight] */
+const CLOCK_FONTS = { tall: ['Tall', "'Oswald', sans-serif", 220], slim: ['Slim', "'Manrope', sans-serif", 200], fine: ['Fine', "'Big Shoulders', sans-serif", 160], classic: ['Classic', "'Fraunces', serif", 260] };
 
 const defMode = (name, o) => ({ id: uid(), name, led: { act: 'keep', color: '#ffd2a0', fx: 'Aurora', bri: 50 }, bulb: { act: 'keep', k: 2700, color: '#ff9a4d', scene: 6, bri: 50 }, monitor: { act: 'keep', bri: 60 }, proj: { act: 'keep', vol: 30 }, timer: false, ...o });
 function defaultModes() {
   return [
     defMode('Focus', { id: 'focus', led: { act: 'color', color: '#f3e3cc', fx: 'Aurora', bri: 40 }, bulb: { act: 'white', k: 4500, color: '#ffffff', scene: 15, bri: 85 }, monitor: { act: 'set', bri: 75 }, timer: true }),
     defMode('Evening', { id: 'evening', led: { act: 'color', color: '#ff9a4d', fx: 'Aurora', bri: 40 }, bulb: { act: 'white', k: 2700, color: '#ff9a4d', scene: 6, bri: 45 }, monitor: { act: 'set', bri: 45 } }),
-    defMode('Movie', { id: 'movie', led: { act: 'sync', color: '#ff9a4d', fx: 'Aurora', bri: 70 }, bulb: { act: 'white', k: 2200, color: '#ff9a4d', scene: 18, bri: 10 }, monitor: { act: 'keep', bri: 0 } }),
+    defMode('Movie', { id: 'movie', led: { act: 'off', color: '#ff9a4d', fx: 'Aurora', bri: 70 }, bulb: { act: 'off', k: 2200, color: '#ff9a4d', scene: 18, bri: 10 }, monitor: { act: 'keep', bri: 0 }, proj: { act: 'on', vol: 35 } }),
     defMode('Gaming', { id: 'gaming', led: { act: 'sync', color: '#7b5cff', fx: 'Aurora', bri: 95 }, bulb: { act: 'off', k: 2700, color: '#7b5cff', scene: 26, bri: 30 }, monitor: { act: 'set', bri: 90 } }),
     defMode('Night', { id: 'night', led: { act: 'color', color: '#ff6a1f', fx: 'Candle', bri: 10 }, bulb: { act: 'white', k: 2200, color: '#ff6a1f', scene: 14, bri: 10 }, monitor: { act: 'set', bri: 20 } }),
     defMode('Off', { id: 'off', led: { act: 'off', color: '#ffffff', fx: 'Solid', bri: 50 }, bulb: { act: 'off', k: 2700, color: '#ffffff', scene: 11, bri: 50 }, monitor: { act: 'keep', bri: 30 }, proj: { act: 'off', vol: 30 } })
   ];
 }
 const DEFAULT_CFG = () => ({
-  v: 2,
+  v: 3,
   demo: false,
   wled: { host: '' },
   hyperion: { host: '', port: 8090, token: '', instance: 0 },
@@ -51,7 +52,10 @@ const DEFAULT_CFG = () => ({
   bulb: { ip: '' },
   monitor: { index: 0 },
   tv: { ip: '', name: '' },
-  calendar: { ics: '' },
+  calendar: { ics: '', device: false, calId: -1 },
+  localEvents: [],
+  tasks: [],
+  reminders: [],
   weather: { lat: null, lon: null, name: '' },
   news: { feeds: [
     { name: 'Top stories', url: 'https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en' },
@@ -59,11 +63,11 @@ const DEFAULT_CFG = () => ({
   ] },
   markets: { symbols: [{ s: '^NSEI', n: 'Nifty 50' }, { s: '^BSESN', n: 'Sensex' }, { s: 'USDINR=X', n: 'USD / INR' }, { s: 'BTC-INR', n: 'Bitcoin' }] },
   home: { panels: ['led', 'bulb', 'monitor', 'proj'], modes: ['focus', 'evening', 'off'], next: true, weather: true, today: true },
-  info: { widgets: ['agenda', 'news', 'markets', 'weather'] },
+  info: { widgets: ['agenda', 'tasks', 'news', 'markets', 'weather'] },
   modes: defaultModes(),
-  voice: { wake: false, word: 'Jarvis', key: '', sens: 0.6, speak: true },
+  voice: { wake: false, sens: 0.55, speak: true, ai: { key: '', model: 'gemini-flash-latest' } },
   auto: { sunset: '', bedtime: '', meeting: true },
-  prefs: { idle: 45, nightFrom: '23:00', nightTo: '07:00', h24: false, ampm: true, focus: 25, accent: 'mist', level: 'fill', tapOutside: true, haptics: true },
+  prefs: { idle: 45, nightFrom: '23:00', nightTo: '07:00', h24: false, ampm: true, focus: 25, accent: 'mist', level: 'fill', tapOutside: true, haptics: true, clockFont: 'tall' },
   fav: { colors: ['#ffd2a0', '#ff9a4d', '#ffffff', '#a8c8ff', '#4d6bff', '#a46bff', '#ff4f7b', '#ff3b1f'], effects: ['Solid', 'Breathe', 'Aurora', 'Colorloop', 'Rainbow', 'Fire 2012', 'Pacifica', 'Candle'] }
 });
 let cfg = DEFAULT_CFG();
@@ -84,6 +88,13 @@ const Store = {
       const saved = JSON.parse(raw);
       if (!saved.v || saved.v < 2) {               // migrate settings from the first version
         delete saved.prefs; delete saved.fav; saved.v = 2;
+      }
+      if (saved.v < 3) {                            // v3: new wake word engine, tasks, reminders, Movie mode turns lights off
+        if (saved.voice) { delete saved.voice.word; delete saved.voice.key; saved.voice.sens = 0.55; }
+        const mv = (saved.modes || []).find(m => m.id === 'movie');
+        if (mv && mv.led && mv.led.act === 'sync' && mv.bulb && mv.bulb.act === 'white' && mv.bulb.bri === 10) { mv.led.act = 'off'; mv.bulb.act = 'off'; mv.proj = { act: 'on', vol: (mv.proj && mv.proj.vol) || 35 }; }
+        if (saved.info && Array.isArray(saved.info.widgets) && !saved.info.widgets.includes('tasks')) saved.info.widgets.splice(1, 0, 'tasks');
+        saved.v = 3;
       }
       cfg = deepMerge(DEFAULT_CFG(), saved);
       return true;

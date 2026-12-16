@@ -88,22 +88,30 @@ In the app: Settings › Devices › **Find devices on my network**. This search
 **Weather**
 - Search for your city.
 
-## 5. Wake word
+## 5. Voice assistant ("Hey Jarvis")
 
 Settings › Voice:
 
-1. Turn on **Listen for a wake word**.
-2. Choose a word (Jarvis is the default).
-3. Paste a free Picovoice access key from console.picovoice.ai.
+1. Turn on **Listen for "Hey Jarvis"** and allow the microphone.
+2. Say "Hey Jarvis". The **Heard** bar should pass the mark. Raise **Sensitivity** if it misses you, lower it if it triggers by itself.
+3. Say "Hey Jarvis", wait for the listening ring, then say the command.
 
-The wake word is detected on the phone. After it, Android's speech recognition hears the command. Replies can be spoken aloud.
+The wake word runs on the phone with the open-source openWakeWord model: no account, no key, nothing sent anywhere. After it, Android's speech recognition hears the command, and the phone works out what to do.
+
+Calendar: Settings › Today page › **Use the phone's calendar**. Events and reminders you add by voice go into your Google Calendar on the phone, and the Today page shows every calendar on the phone.
+
+Optional smart answers: paste a free Gemini key (aistudio.google.com › Get API key) in Settings › Voice. It's only used for requests the phone can't understand on its own, such as general questions or unusual wording.
 
 Things you can say:
-- Any mode name.
-- "strip blue", "strip 40", "aurora", "screen sync off"
-- "bulb warm", "bulb cozy", "monitor 70"
-- "volume 25", "pause", "projector off"
-- "25 minute timer", "what's next", "weather", "news"
+- Modes: "movie mode", "focus", "lights off"
+- Devices: "strip blue", "strip 40", "aurora", "screen sync off", "bulb warm", "bulb 30", "monitor 70", "volume 25", "pause"
+- Calendar: "add a meeting with Rahul tomorrow at 4 pm", "schedule dentist on Friday at 11:30 for an hour", "what's on my calendar tomorrow", "what's next"
+- Reminders: "remind me to call mom at 6", "remind me in 20 minutes to stretch"
+- Timers and alarms: "10 minute timer", "pasta timer 8 minutes", "cancel the timer", "set an alarm for 6:30 am"
+- Tasks: "add buy milk to my list", "what's on my list", "mark buy milk as done"
+- Info: "weather", "news"
+
+Keep the screen on and the app open (it is a desk panel). Android only lets an app use the microphone while it's on screen.
 
 ## Customising
 

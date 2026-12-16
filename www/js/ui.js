@@ -7,6 +7,10 @@ function applyLook() {
   document.documentElement.style.setProperty('--acc', (ACCENTS[cfg.prefs.accent] || ACCENTS.mist)[1]);
   document.body.classList.toggle('lvl-line', cfg.prefs.level === 'line');
   document.body.classList.toggle('no-today', !cfg.home.today);
+  const f = CLOCK_FONTS[cfg.prefs.clockFont] || CLOCK_FONTS.tall;
+  document.documentElement.style.setProperty('--clock-font', f[1]);
+  document.documentElement.style.setProperty('--clock-w', f[2]);
+  fitClock();
 }
 
 /* ================= Time helpers ================= */
@@ -21,21 +25,45 @@ const inMin = d => { const m = Math.round((d - Date.now()) / 60e3); return m <= 
 const ago = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d'; };
 const todayEvents = () => { const t = new Date().toDateString(); return L.cal.events.filter(e => e.start.toDateString() === t); };
 const nextEvent = () => { const n = Date.now(); return L.cal.events.find(e => (e.end || e.start).getTime() > n && e.start.getTime() > n - 10 * 60e3) || null; };
-const hasCal = () => cfg.demo || !!cfg.calendar.ics;
+const hasCal = () => cfg.demo || !!cfg.calendar.ics || cfg.calendar.device || cfg.localEvents.length > 0;
 const dateLine = d => d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
 /* ================= Clock screen ================= */
 function renderClock() {
-  const d = new Date(), t = fmtTime(d);
-  $('#ckTime').innerHTML = `${t.hm}${t.ap ? `<small>${t.ap}</small>` : ''}`;
+  const d = new Date(), t = fmtTime(d), [hh, mm] = t.hm.split(':');
+  const html = `<span class="hh">${hh}</span><span class="co">:</span><span class="mm">${mm}</span>${t.ap ? `<small>${t.ap}</small>` : ''}`;
+  if ($('#ckTime').dataset.v !== html) { $('#ckTime').innerHTML = html; $('#ckTime').dataset.v = html; fitClock(); }
   $('#ckDate').textContent = dateLine(d) + (L.wx ? `  ·  ${L.wx.t}°` : '');
   let sub = '', hot = false;
   const T = L.timer, e = nextEvent();
   if (cfg.auto.meeting && e && e.start - Date.now() <= 5 * 60e3 && e.start - Date.now() > -60e3) { sub = (e.title || 'Event') + '  ·  ' + inMin(e.start); hot = true; }
-  else if (T.running) sub = 'Focus  ' + mmss((T.end - Date.now()) / 1000);
+  else if (T.running) sub = (T.label || 'Focus') + '  ' + mmss((T.end - Date.now()) / 1000);
   else if (e && e.start - Date.now() < 2 * 3600e3) sub = evTime(e.start) + '   ' + (e.title || 'Busy');
   else if (L.tv.online && L.tv.playing && L.tv.title) sub = L.tv.title;
   $('#ckSub').textContent = sub; $('#ckSub').classList.toggle('hot', hot);
+}
+/* Size the clock to fill the screen: one line in landscape, hours over minutes in portrait. */
+let fitCtx;
+function fitClock() {
+  const el = $('#ckTime'); if (!el) return;
+  const W = innerWidth, H = innerHeight, port = H > W;
+  document.body.classList.toggle('ck-stack', port);
+  const f = CLOCK_FONTS[cfg.prefs.clockFont] || CLOCK_FONTS.tall, spec = `${f[2]} 100px ${f[1]}`;
+  if (document.fonts && !document.fonts.check(spec)) { document.fonts.load(spec).then(() => document.fonts.check(spec) && fitClock()); }
+  fitCtx = fitCtx || document.createElement('canvas').getContext('2d');
+  fitCtx.font = spec;
+  const t = fmtTime(new Date()), [hh, mm] = t.hm.split(':');
+  const cap = (fitCtx.measureText('0').actualBoundingBoxAscent || 72) / 100;
+  let size;
+  if (port) {
+    const w = Math.max(fitCtx.measureText(hh).width, fitCtx.measureText(mm).width) / 100;
+    size = Math.min(W * 0.86 / w, H * 0.32 / cap);
+  } else {
+    const w = (fitCtx.measureText(t.hm).width + (t.ap ? 30 : 0)) / 100;
+    size = Math.min(W * 0.88 / w, (H - 2 * 30) * 0.72 / cap);
+  }
+  el.style.fontSize = Math.floor(size) + 'px';
+  el.style.setProperty('--cap', cap);
 }
 
 /* ================= Home ================= */
@@ -50,15 +78,14 @@ function renderHome() {
     line = `<button class="nx${soon ? ' soon' : ''}" data-a="today">${soon ? '<span class="dot acc"></span>' : ''}<span class="ttl">${esc(e.title || 'Busy')}</span><span class="dim">${when}</span></button>`;
   } else if (cfg.home.next && hasCal()) line = `<div class="nx"><span class="dim">Nothing else today</span></div>`;
   const wx = cfg.home.weather && L.wx ? `<span class="dim"> · </span>${L.wx.t}°` : '';
-  const voice = cfg.voice.wake && Wake.active ? `<span class="dot acc"></span>Say “${esc(cfg.voice.word)}”` : 'Voice';
+  const voice = cfg.voice.wake && Wake.active ? `<span class="dot acc"></span>Say “Hey Jarvis”` : cfg.voice.wake && Wake.err ? '<span class="dot warn"></span>Voice off · tap' : 'Voice';
   $('#homeL').innerHTML = `
     <div class="clockwrap" data-a="clock"><div class="big-t num">${t.hm}${t.ap ? `<small>${t.ap}</small>` : ''}</div></div>
     <div class="big-d">${dateLine(d)}${wx}</div>
     ${line}
     <div class="hbar">
+      <button class="gear" data-a="sheet" data-k="settings" aria-label="Settings">${GEAR}</button>
       <button data-a="voice">${voice}</button>
-      ${cfg.home.today ? '<button data-a="today">Today</button>' : ''}
-      <button data-a="sheet" data-k="settings">Settings</button>
       ${cfg.demo ? '<span class="tag">Demo</span>' : ''}
     </div>`;
 
@@ -71,6 +98,8 @@ function renderHome() {
     ${modes.length ? `<div class="modes">${modes.map(m => `<button data-a="mode" data-k="${m.id}" aria-pressed="${L.mode === m.id}">${esc(m.name)}</button>`).join('')}</div>` : ''}`;
   paintSliders($('#homeR'));
 }
+
+const GEAR = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z"/></svg>';
 
 /* A tile: tap for the main action, drag across to set the level, hold or tap › for everything else. */
 function tile(o) {
@@ -111,7 +140,7 @@ function tileHtml(p) {
   }
   if (p === 'timer') {
     const T = L.timer, left = T.running ? Math.max(0, (T.end - Date.now()) / 1000) : T.left;
-    return tile({ k: 'timer', name: 'Focus timer', on: T.running, status: T.running ? 'Running' : left < T.dur ? 'Paused' : T.dur / 60 + ' minutes', value: `<span data-live="timer">${mmss(left)}</span>`, power: T.running ? 'timer-pause' : 'timer-start' });
+    return tile({ k: 'timer', name: T.label || 'Focus timer', on: T.running, status: T.running ? 'Running' : left < T.dur ? 'Paused' : Math.round(T.dur / 60) + ' minutes', value: `<span data-live="timer">${mmss(left)}</span>`, power: T.running ? 'timer-pause' : 'timer-start' });
   }
   if (p === 'weather') {
     if (!L.wx) return setupTile('weather', 'Weather', cfg.weather.lat == null ? 'Choose your city' : 'Loading…');
@@ -152,7 +181,7 @@ function renderToday() {
   const parts = [];
   if (w.includes('agenda')) {
     let body;
-    if (!hasCal()) body = `<button class="empty" data-a="settings-sec" data-k="today">Connect your calendar in Settings</button>`;
+    if (!hasCal() && !L.cal.events.length) body = `<button class="empty" data-a="settings-sec" data-k="today">Connect your calendar in Settings</button>`;
     else {
       const d = new Date(), tm = new Date(d.getTime() + 864e5), nxt = nextEvent(), n = Date.now();
       const row = e => `<div class="ev${e === nxt ? ' next' : ''}${(e.end || e.start) < n ? ' past' : ''}"><time class="num">${evTime(e.start)}</time><span>${esc(e.title || 'Busy')}</span>${e.end ? `<em>${Math.round((e.end - e.start) / 60e3)}m</em>` : ''}</div>`;
@@ -162,6 +191,14 @@ function renderToday() {
         (L.cal.err ? `<div class="empty warn">${esc(L.cal.err)}</div>` : '');
     }
     parts.push(col('c-agenda', 'Calendar', body));
+  }
+  if (w.includes('tasks')) {
+    const open = cfg.tasks.filter(x => !x.done), done = cfg.tasks.filter(x => x.done);
+    const item = x => `<button class="task${x.done ? ' done' : ''}" data-a="task-tog" data-k="${x.id}"><i></i><span>${esc(x.text)}</span></button>`;
+    const body = `<form class="taskadd" data-form="task"><input data-f="_task" placeholder="Add a task" enterkeyhint="done" autocomplete="off"></form>` +
+      (open.length ? open.map(item).join('') : '<div class="empty">Nothing to do. Say “Hey Jarvis, add … to my list”.</div>') +
+      (done.length ? `<div class="sub">Done<button class="link" data-a="task-clear">Clear</button></div>` + done.slice(0, 6).map(item).join('') : '');
+    parts.push(col('c-tasks', 'Tasks', body, open.length ? `<em>${open.length}</em>` : ''));
   }
   if (w.includes('news')) {
     const items = L.news.items;
@@ -212,7 +249,7 @@ const SL = {
   'bulb-sp': { get: () => Math.round((L.bulb.speed - 10) / 1.9), set: Act.bulbSpeed, fmt: v => Math.round(v) + '%' },
   'mon-bri': { get: () => L.mon.bri ?? 0, set: Act.monBri, fmt: v => v + '%' },
   'tv-vol': { get: () => L.tv.online ? L.tv.vol : 0, set: Act.tvVol, fmt: v => L.tv.online ? v + '%' : 'Off' },
-  'voice-sens': { get: () => Math.round(cfg.voice.sens * 100), set: (p, f) => { cfg.voice.sens = clamp(p, 10, 100) / 100; Store.save(); if (f) Wake.restart(); }, fmt: v => v + '%' }
+  'voice-sens': { get: () => Math.round(cfg.voice.sens * 100), set: (p, f) => { cfg.voice.sens = clamp(p, 10, 100) / 100; Store.save(); Wake.setThreshold(); }, fmt: v => v + '%' }
 };
 /* Mode editor sliders: m:<modeId>:<device>.<field> */
 function getSL(key) {
@@ -285,110 +322,6 @@ document.addEventListener('keydown', e => {
   const s = getSL(el.dataset.sl); s.set(clamp(s.get() + step, 0, 100), true); renderAll();
 });
 
-/* ================= Voice: wake word, speech, commands ================= */
-const COLORS = { red: '#ff0000', orange: '#ff6a00', amber: '#ffb000', yellow: '#ffdd00', green: '#00ff40', teal: '#00e0b0', cyan: '#00e5ff', blue: '#0040ff', purple: '#8a2be2', violet: '#8a2be2', pink: '#ff4f9a', magenta: '#ff00ff', white: '#ffffff', warm: '#ffb070' };
-function routeCommand(raw) {
-  const t = raw.toLowerCase().replace(/[.,!?]/g, '').replace(/\b(please|can you|could you|set the|set|turn the|make the|switch)\b/g, ' ').replace(/\s+/g, ' ').trim();
-  const num = (t.match(/(\d{1,3})\s*(%|percent)?/) || [])[1];
-  for (const m of cfg.modes) if (new RegExp(`\\b${m.name.toLowerCase().replace(/[^a-z0-9 ]/g, '')}\\b`).test(t) && !/\b(led|strip|bulb|lamp|monitor)\b/.test(t)) { applyMode(m).then(renderAll); return `${m.name} mode.`; }
-  if (/\b(all )?lights? off\b|everything off/.test(t)) { const off = modeById('off'); if (off) applyMode(off); else { Act.ledPower(false); Act.bulbPower(false); } return 'Lights off.'; }
-  if (/\b(screen sync|sync|ambient)\b/.test(t)) { const on = !/\b(off|stop)\b/.test(t); Act.ledMode(on ? 'sync' : 'color'); return on ? 'Screen sync on.' : 'Screen sync off.'; }
-  if (/\bmonitor\b/.test(t) && num) { Act.monBri(clamp(+num, 0, 100), true); return `Monitor ${num}%.`; }
-  if (/\b(bulb|lamp)\b/.test(t)) {
-    if (/\boff\b/.test(t)) { Act.bulbPower(false); return 'Bulb off.'; }
-    if (/\bwarm\b/.test(t)) { Act.bulbK(2700, true); return 'Bulb warm white.'; }
-    if (/\b(cool|daylight)\b/.test(t)) { Act.bulbK(6000, true); return 'Bulb daylight.'; }
-    if (num) { Act.bulbBri(clamp(+num, 10, 100), true); return `Bulb ${num}%.`; }
-    const sc = WIZ_SCENES.find(s => t.includes(s[1].toLowerCase())); if (sc) { Act.bulbScene(sc[0]); return `Bulb ${sc[1]}.`; }
-    const c = Object.keys(COLORS).find(c => t.includes(c)); if (c) { Act.bulbRgb(hex2rgb(COLORS[c]), true); return `Bulb ${c}.`; }
-    Act.bulbPower(true); return 'Bulb on.';
-  }
-  if (/\bvolume\b/.test(t)) {
-    if (num) { Act.tvVol(clamp(+num, 0, 100), true); return `Volume ${num}%.`; }
-    const v = clamp(L.tv.vol + (/\b(down|lower)\b/.test(t) ? -10 : 10), 0, 100); Act.tvVol(v, true); return `Volume ${v}%.`;
-  }
-  if (/^(pause|stop)( music| it| the music)?$/.test(t)) { Act.tvMedia('pause'); return 'Paused.'; }
-  if (/^(play|resume)( music| it)?$/.test(t)) { Act.tvMedia('play'); return 'Playing.'; }
-  if (/\b(next|skip)\b/.test(t)) { Act.tvMedia('next'); return 'Next track.'; }
-  if (/\b(projector|tv)\b.*\boff\b/.test(t)) { Act.tvStandby(); return 'Turning the projector off.'; }
-  const tm = t.match(/(\d{1,3})\s*(min|minute)/); if (/\b(timer|focus)\b/.test(t) && tm) { Act.timerSet(+tm[1]); Act.timerReset(); Act.timerStart(); return `${tm[1]} minute timer started.`; }
-  if (/\b(stop|cancel)\b.*\btimer\b/.test(t)) { Act.timerReset(); return 'Timer stopped.'; }
-  if (/\b(next|schedule|meeting|calendar|agenda)\b/.test(t)) { const e = nextEvent(); return e ? `Next is ${e.title || 'an event'} ${inMin(e.start)}.` : 'Nothing else on your calendar today.'; }
-  if (/\bweather|temperature\b/.test(t)) return L.wx ? `${L.wx.t} degrees and ${WX.words(L.wx.code).toLowerCase()}. High of ${L.wx.hi}, ${L.wx.rain}% chance of rain.` : 'Weather is not set up yet.';
-  if (/\b(news|headlines)\b/.test(t)) return L.news.items.length ? 'Top headlines. ' + L.news.items.slice(0, 3).map(x => x.title).join('. ') + '.' : 'No headlines loaded yet.';
-  if (/\btime\b/.test(t)) { const f = fmtTime(new Date()); return `It's ${f.hm} ${f.ap}.`; }
-  if (/\b(led|strip|lights?|backlight)\b/.test(t) || COLORS[t]) {
-    if (/\boff\b/.test(t)) { Act.ledPower(false); return 'Strip off.'; }
-    if (num) { Act.ledBri(clamp(+num, 1, 100), true); return `Strip ${num}%.`; }
-    const c = Object.keys(COLORS).find(c => t.includes(c)); if (c) { L.wled.slot = 0; Act.ledMode('color').then(() => Act.ledColor(hex2rgb(COLORS[c]), true)); return `Strip ${c}.`; }
-    if (/\bon\b/.test(t)) { Act.ledPower(true); return 'Strip on.'; }
-  }
-  const fx = fxList().filter(x => x.n.length > 3).sort((a, b) => b.n.length - a.n.length).find(x => t.includes(x.n.toLowerCase()));
-  if (fx) { Act.ledFx(fx.i); return `${fx.n}.`; }
-  return null;
-}
-function speak(text) { if (cfg.voice.speak && PL.TextToSpeech && text) PL.TextToSpeech.speak({ text, lang: 'en-IN', rate: 1.0 }).catch(() => {}); }
-let vTimers = [];
-function closeVoice() { vTimers.forEach(clearTimeout); vTimers = []; $('#voice').classList.remove('open', 'done'); try { PL.SpeechRecognition && PL.SpeechRecognition.stop(); } catch (e) {} }
-const voiceShow = (state, text, note) => { $('#vState').textContent = state; $('#vText').textContent = text || ''; $('#vNote').textContent = note || ''; };
-async function listen(fromWake) {
-  closeVoice();
-  const v = $('#voice'); v.classList.add('open');
-  const done = (reply, heard) => {
-    voiceShow(reply ? 'Done' : 'Not sure what to do', reply || `“${heard}”`, reply ? `“${heard}”` : 'Try “movie mode”, “strip blue”, “bulb 40”, “monitor 70”, “what’s next” or “news”.');
-    v.classList.add('done'); speak(reply); renderAll();
-    vTimers.push(setTimeout(() => { closeVoice(); if (fromWake) Wake.resume(); if (!isClock()) wake(); }, reply ? (reply.length > 60 ? 9000 : 2800) : 6000));
-  };
-  if (!PL.SpeechRecognition) {
-    voiceShow('Listening', '', 'Speech works in the installed app. Showing an example.');
-    vTimers.push(setTimeout(() => done(routeCommand('evening mode'), 'evening mode'), 1500));
-    return;
-  }
-  try {
-    const SR = PL.SpeechRecognition;
-    const perm = await SR.checkPermissions().catch(() => ({ speechRecognition: 'prompt' }));
-    if (perm.speechRecognition !== 'granted') { const p = await SR.requestPermissions(); if (p.speechRecognition !== 'granted') { voiceShow('Microphone blocked', '', 'Allow the microphone for Desk panel in Android settings.'); v.classList.add('done'); return; } }
-    if (fromWake) await Wake.pause();
-    voiceShow('Listening', '', '');
-    buzz();
-    const r = await SR.start({ language: 'en-IN', maxResults: 3, partialResults: false, popup: false });
-    const heard = (r && r.matches && r.matches[0]) || '';
-    if (!v.classList.contains('open')) { if (fromWake) Wake.resume(); return; }
-    if (!heard) { voiceShow('Didn’t catch that', '', ''); v.classList.add('done'); vTimers.push(setTimeout(() => { closeVoice(); if (fromWake) Wake.resume(); }, 1800)); return; }
-    done(routeCommand(heard), heard);
-  } catch (e) { voiceShow('Voice is not available', '', explain(e)); v.classList.add('done'); vTimers.push(setTimeout(() => { closeVoice(); if (fromWake) Wake.resume(); }, 4000)); }
-}
-$('#voice').addEventListener('pointerdown', () => { closeVoice(); Wake.resume(); });
-
-/* Wake word: Porcupine runs on the phone and listens only for the chosen word. */
-const Wake = {
-  handle: null, active: false, err: '', busy: false,
-  loadScript: src => new Promise((res, rej) => { if ($(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(s); }),
-  async start() {
-    if (this.busy || this.handle) return;
-    this.err = '';
-    if (!cfg.voice.wake) return;
-    if (!IS_APP) { this.err = 'The wake word works in the installed app.'; return; }
-    if (!cfg.voice.key) { this.err = 'Add your free Picovoice access key.'; return; }
-    this.busy = true;
-    try {
-      if (PL.SpeechRecognition) { const p = await PL.SpeechRecognition.requestPermissions(); if (p.speechRecognition !== 'granted') throw new Error('Microphone permission was not given.'); }
-      await this.loadScript('vendor/web-voice-processor.js'); await this.loadScript('vendor/porcupine.js');
-      const PW = window.PorcupineWeb;
-      this.handle = await PW.PorcupineWorker.create(cfg.voice.key, [{ builtin: PW.BuiltInKeyword[cfg.voice.word] || PW.BuiltInKeyword.Jarvis, sensitivity: cfg.voice.sens }],
-        () => { if (!$('#voice').classList.contains('open')) listen(true); },
-        { publicPath: 'wake/porcupine_params.pv', forceWrite: true }, { processErrorCallback: err => { this.err = String(err); } });
-      await window.WebVoiceProcessor.WebVoiceProcessor.subscribe(this.handle);
-      this.active = true;
-    } catch (e) { this.err = explain(e); this.active = false; this.handle = null; }
-    this.busy = false; renderAll();
-  },
-  async pause() { if (this.handle && this.active) { try { await window.WebVoiceProcessor.WebVoiceProcessor.unsubscribe(this.handle); } catch (e) {} this.active = false; } },
-  async resume() { if (this.handle && !this.active && cfg.voice.wake) { try { await window.WebVoiceProcessor.WebVoiceProcessor.subscribe(this.handle); this.active = true; } catch (e) { this.err = explain(e); } } },
-  async stop() { await this.pause(); if (this.handle) { try { await this.handle.release(); this.handle.terminate && this.handle.terminate(); } catch (e) {} } this.handle = null; this.active = false; },
-  async restart() { await this.stop(); await this.start(); }
-};
-
 /* ================= Clock, idle, night ================= */
 let idleT, driftT;
 function isNight() { const m = nowM(), f = toM(cfg.prefs.nightFrom), t = toM(cfg.prefs.nightTo); return f > t ? (m >= f || m < t) : (m >= f && m < t); }
@@ -405,7 +338,7 @@ function wake(ms) {
   clearTimeout(idleT);
   if (isClock()) return;
   const t = typeof ms === 'number' ? ms : cfg.prefs.idle * 1000;
-  if (t > 0) idleT = setTimeout(() => { if (!drag && !document.activeElement?.matches('input, select')) showClock(); else wake(); }, t);
+  if (t > 0) idleT = setTimeout(() => { if (!drag && !document.activeElement?.matches('input, select') && !$('#voice').classList.contains('open')) showClock(); else wake(); }, t);
 }
 document.addEventListener('pointerdown', () => wake(), true);
 (() => {
@@ -443,7 +376,14 @@ function automations() {
 }
 setInterval(() => {
   const T = L.timer;
-  if (T.running && Date.now() >= T.end) { T.running = false; T.left = T.dur; buzz('HEAVY'); toast('Focus session done', 5000); speak('Focus session done.'); if (isClock()) openHome(); else renderAll(); }
+  if (T.running && Date.now() >= T.end) {
+    const what = T.label ? T.label + (/timer$/i.test(T.label) ? '' : ' timer') : 'Focus session';
+    T.running = false; buzz('HEAVY'); toast(what + ' done', 8000); Wake.pause().then(() => speak(what + ' is done.')).then(() => Wake.resume());
+    if (T.label) { T.label = ''; T.dur = (cfg.prefs.focus || 25) * 60; } T.left = T.dur;
+    if (isClock()) openHome(); else renderAll();
+  }
+  checkReminders();
+  const wp = $('[data-live="wakepeak"]'); if (wp) { wp.style.setProperty('--p', Math.round(Wake.peak * 100) + '%'); wp.style.setProperty('--t', Math.round(Wake.threshold() * 100) + '%'); }
   if (new Date().getSeconds() % 15 === 0) automations();
   if (isClock()) { renderClock(); if (new Date().getSeconds() === 0) applyNight(); return; }
   if (T.running) $$('[data-live="timer"]').forEach(el => el.textContent = mmss((T.end - Date.now()) / 1000));
@@ -469,5 +409,6 @@ if (PL.App) PL.App.addListener('backButton', () => { if ($('#voice').classList.c
   refresh(true);
   setTimeout(loop, 4000);
   if (cfg.voice.wake) setTimeout(() => Wake.start(), 1500);
-  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (!drag) { if (!onToday()) goHome(false); renderAll(); } }, 120); });
+  if (document.fonts) document.fonts.ready.then(fitClock);
+  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { fitClock(); if (!drag) { if (!onToday()) goHome(false); renderAll(); } }, 120); });
 })();

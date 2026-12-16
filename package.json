@@ -1,6 +1,6 @@
 {
   "name": "deskpanel",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "Desk panel: clock, dashboard and gadget control for an always-on Android phone",
   "scripts": {

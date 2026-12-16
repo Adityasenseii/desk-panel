@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Desk panel</title>
-<meta name="claude:search" content="A minimal pure-black desk control app for an always-on OLED phone. A large clock with drag-to-set panels for an LED strip, a WiZ bulb, a monitor and a projector, quick modes, and a second Today page with calendar, headlines, markets and weather. Similar to a smart-home wall panel.">
+<meta name="claude:search" content="A minimal pure-black desk control app for an always-on OLED phone. A large full-screen clock, a \u201cHey Jarvis\u201d voice assistant, and drag-to-set panels for an LED strip, a WiZ bulb, a monitor and a projector, quick modes, and a second Today page with calendar, headlines, markets and weather. Similar to a smart-home wall panel.">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body class="clock">
@@ -20,7 +20,6 @@
   </section>
   <section class="page" id="pToday" aria-label="Today">
     <div id="todayBody"></div>
-    <div class="tbar"><button data-a="home">‹ Home</button><span class="dim">Swipe right to go back</span></div>
   </section>
 </main>
 
@@ -36,8 +35,10 @@
 <div id="toast" role="status"></div>
 
 <script src="js/core.js"></script>
+<script src="js/when.js"></script>
 <script src="js/devices.js"></script>
 <script src="js/sheets.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/assistant.js"></script>
 </body>
 </html>

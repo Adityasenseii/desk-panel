@@ -198,7 +198,9 @@ const TV = {
   vol(v) { L.tv.vol = v; return Hub.send('/tv/volume', { level: v }, 'tv', 'Projector'); },
   media(action) { return Hub.send('/tv/media', { action }, 'tv', 'Projector'); },
   key(key) { return Hub.send('/tv/key', { key }, 'tvkey', 'Projector remote'); },
-  standby() { return Hub.send('/tv/standby', {}, 'tvkey', 'Projector'); }
+  standby() { return Hub.send('/tv/standby', {}, 'tvkey', 'Projector'); },
+  /* Only works if the projector keeps its network on in standby; otherwise its remote is needed. */
+  wake() { return http(Hub.base() + '/tv/key', { method: 'POST', body: { key: 'WAKEUP' }, timeout: 6000, retry: 0 }).catch(() => {}); }
 };
 const tvPos = () => L.tv.playing ? Math.min(L.tv.dur || 0, L.tv.pos + (Date.now() - L.tv.at) / 1000) : L.tv.pos;
 
@@ -282,15 +284,27 @@ function expandEvents(evs, from, to) {
 }
 const Cal = {
   url: u => String(u || cfg.calendar.ics).trim().replace(/^webcal:/, 'https:'),
+  range() { const from = new Date(); from.setHours(0, 0, 0, 0); const to = new Date(from); to.setDate(to.getDate() + 8); return [from, to]; },
+  /* Events added by voice when the phone calendar is not connected are kept on the panel. */
+  local() { const n = Date.now() - 864e5; return (cfg.localEvents || []).filter(e => e.end > n).map(e => ({ title: e.title, start: new Date(e.start), end: new Date(e.end), local: true })); },
+  mergeLocal() { L.cal.events = [...L.cal.events.filter(e => !e.local), ...this.local()].sort((a, b) => a.start - b.start); },
   async load() {
-    if (cfg.demo || !cfg.calendar.ics) return;
+    if (cfg.demo) return;
+    const [from, to] = this.range();
+    if (cfg.calendar.device && phoneCal()) {
+      try {
+        const r = await PL.DeskSystem.listEvents({ from: +from, to: +to });
+        L.cal = { events: (r.events || []).filter(e => !e.allDay).map(e => ({ title: e.title, start: new Date(e.start), end: new Date(e.end), where: e.location })), err: '' };
+        this.mergeLocal(); healthOk('cal');
+      } catch (e) { L.cal.err = explain(e); healthFail('cal', e); this.mergeLocal(); }
+      return;
+    }
+    if (!cfg.calendar.ics) { this.mergeLocal(); return; }
     try {
       const txt = await http(this.url(), { text: true, timeout: 12000 });
-      const from = new Date(); from.setHours(0, 0, 0, 0);
-      const to = new Date(from); to.setDate(to.getDate() + 2);
       L.cal = { events: expandEvents(parseICS(txt), from, to).filter(e => !e.allDay), err: '' };
-      healthOk('cal');
-    } catch (e) { L.cal.err = explain(e); healthFail('cal', e); }
+      this.mergeLocal(); healthOk('cal');
+    } catch (e) { L.cal.err = explain(e); healthFail('cal', e); this.mergeLocal(); }
   },
   async test(u) {
     const txt = await http(this.url(u), { text: true, timeout: 12000 });
@@ -434,8 +448,9 @@ const Act = {
 
   timerStart() { const T = L.timer; if (T.left <= 0) T.left = T.dur; T.end = Date.now() + T.left * 1000; T.running = true; },
   timerPause() { const T = L.timer; T.left = Math.max(0, (T.end - Date.now()) / 1000); T.running = false; },
-  timerReset() { const T = L.timer; T.running = false; T.left = T.dur; },
-  timerSet(min) { const T = L.timer; T.dur = min * 60; if (!T.running) T.left = T.dur; cfg.prefs.focus = min; Store.save(); }
+  timerReset() { const T = L.timer; T.running = false; if (T.label) { T.label = ''; T.dur = (cfg.prefs.focus || 25) * 60; } T.left = T.dur; },
+  timerSet(min) { const T = L.timer; T.label = ''; T.dur = min * 60; if (!T.running) T.left = T.dur; cfg.prefs.focus = min; Store.save(); },
+  timerRun(sec, label) { const T = L.timer; T.label = label || 'Timer'; T.dur = sec; T.left = sec; T.end = Date.now() + sec * 1000; T.running = true; }
 };
 
 /* ================= Modes ================= */
@@ -463,9 +478,10 @@ async function applyMode(m) {
   if (m.monitor.act === 'set' && Mon.configured()) jobs.push(Mon.set(m.monitor.bri));
   // Projector
   if (m.proj.act === 'off' && L.tv.online) jobs.push(TV.standby());
+  if (m.proj.act === 'on' && !L.tv.online && TV.configured()) jobs.push(TV.wake());
   if (m.proj.act === 'volume' && L.tv.online) jobs.push(TV.vol(m.proj.vol));
   // Timer
-  if (m.timer && !L.timer.running) { L.timer.left = L.timer.dur; Act.timerStart(); }
+  if (m.timer && !L.timer.running) { Act.timerReset(); Act.timerStart(); }
   L.mode = m.id;
   await Promise.allSettled(jobs);
 }

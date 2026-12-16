@@ -169,7 +169,7 @@ const SEC = {
         ${row('Show AM / PM', tgl('pref', cfg.prefs.ampm, 'Show AM and PM', 'prefs.ampm'))}
         ${row('Next event under the clock', tgl('pref', cfg.home.next, 'Next event', 'home.next'))}
         ${row('Temperature next to the date', tgl('pref', cfg.home.weather, 'Temperature', 'home.weather'))}
-        ${row('Today page', tgl('pref', cfg.home.today, 'Today page', 'home.today'), 'Swipe left on the home screen for calendar, headlines, markets and weather.')}
+        ${row('Today page', tgl('pref', cfg.home.today, 'Today page', 'home.today'), 'Swipe left on the home screen for calendar, tasks, headlines, markets and weather.')}
       </div>`;
   },
   modes() {
@@ -177,7 +177,7 @@ const SEC = {
       const l = { keep: '', off: 'strip off', color: 'strip colour', effect: 'strip ' + m.led.fx, sync: 'screen sync' }[m.led.act];
       const b = { keep: '', off: 'bulb off', white: 'bulb ' + m.bulb.k + ' K', color: 'bulb colour', scene: 'bulb ' + wizSceneName(m.bulb.scene) }[m.bulb.act];
       const mo = m.monitor.act === 'set' ? 'monitor ' + m.monitor.bri + '%' : '';
-      const pr = { keep: '', off: 'projector off', volume: 'volume ' + m.proj.vol + '%' }[m.proj.act];
+      const pr = { keep: '', on: 'projector on', off: 'projector off', volume: 'volume ' + m.proj.vol + '%' }[m.proj.act];
       return [l, b, mo, pr, m.timer ? 'focus timer' : ''].filter(Boolean).join(' · ') || 'Changes nothing yet';
     };
     return `<div class="group"><p class="note">A mode sets several devices at once. Run one from the home screen or by voice: say its name.</p>
@@ -197,6 +197,10 @@ const SEC = {
     return `<div class="group"><div class="gt">On this page</div>
         ${all.map(k => { const on = w.includes(k), i = w.indexOf(k); return `<div class="srow"><div class="sl-t"><div>${INFO_WIDGETS[k]}</div></div>${on ? `<button class="mini" data-a="widget-move" data-k="${k}|-1" ${i === 0 ? 'disabled' : ''}>↑</button><button class="mini" data-a="widget-move" data-k="${k}|1" ${i === w.length - 1 ? 'disabled' : ''}>↓</button>` : ''}${tgl('widget-tog', on, INFO_WIDGETS[k], k)}</div>`; }).join('')}</div>
       <div class="group"><div class="gt">Calendar</div>
+        ${row('Use the phone’s calendar', tgl('cal-device', cfg.calendar.device, 'Use the phone calendar'), phoneCal() ? 'Recommended. Shows every calendar on this phone and lets voice add events and reminders, which sync to your Google Calendar.' : 'Works in the installed app.')}
+        ${cfg.calendar.device && sheet.cals ? `<div class="lab">Add new events to</div>${seg('cal-pick', [[-1, 'Automatic'], ...sheet.cals.filter(c => c.writable && c.visible).map(c => [c.id, c.name || c.account])], cfg.calendar.calId)}` : ''}
+        ${resDiv('caldev')}
+        <div class="lab">${cfg.calendar.device ? 'Or a' : 'A'} private calendar link</div>
         ${field('calendar.ics', 'Private calendar link (iCal)', cfg.calendar.ics, 'https://calendar.google.com/calendar/ical/…/basic.ics', 'url', 'Google Calendar on a computer › Settings › your calendar › Integrate calendar › Secret address in iCal format.')}
         <div class="btnrow"><button class="btn" data-a="test" data-k="calendar">Test</button></div>${resDiv('calendar')}</div>
       <div class="group"><div class="gt">Weather</div>
@@ -213,17 +217,26 @@ const SEC = {
         ${resDiv('sym')}<p class="note">Prices from Yahoo Finance. Indian stocks end in .NS (NSE) or .BO (BSE).</p></div>`;
   },
   voice() {
-    const st = !cfg.voice.wake ? 'Off' : Wake.active ? 'Listening for “' + cfg.voice.word + '”' : Wake.busy ? 'Starting…' : (Wake.err || 'Not running');
+    const st = !cfg.voice.wake ? 'Off' : Wake.active ? 'Listening for “Hey Jarvis”' : Wake.busy ? 'Starting…' : (Wake.err || 'Not running');
     return `<div class="group"><div class="gt">Wake word</div>
-        ${row('Listen for a wake word', tgl('voice-wake', cfg.voice.wake, 'Wake word'), esc(st))}
-        <div class="lab">Word</div>${seg('voice-word', WAKE_WORDS.map(w => [w, w]), cfg.voice.word)}
-        ${field('voice.key', 'Picovoice access key', cfg.voice.key, 'Paste your key', 'password', 'Free for personal use: sign up at console.picovoice.ai and copy the AccessKey. The word is detected on the phone; audio is not sent anywhere until you speak a command.')}
+        ${row('Listen for “Hey Jarvis”', tgl('voice-wake', cfg.voice.wake, 'Wake word'), esc(st))}
         ${slider('voice-sens', 'Sensitivity')}
-        <p class="note">Higher hears you from further away but may trigger by mistake.</p></div>
+        <div class="meter"><span>Heard</span><i data-live="wakepeak" style="--p:0%"></i><em class="note">Say “Hey Jarvis” to test. The bar should pass the mark.</em></div>
+        <p class="note">Detected on the phone with open-source openWakeWord: no account, no key, and no audio leaves the phone until you speak a command. Say “Hey Jarvis”, wait for the ring, then speak. Higher sensitivity hears you from further away but may trigger by mistake.</p></div>
+      <div class="group"><div class="gt">Smart answers (optional)</div>
+        ${field('voice.ai.key', 'Gemini API key', cfg.voice.ai.key, 'Paste your key', 'password', 'Free at aistudio.google.com › Get API key. Used only when the phone cannot understand a request itself, such as general questions or unusual wording. Commands like modes, lights, timers, reminders, tasks and calendar work without it.')}
+        <div class="btnrow"><button class="btn" data-a="ai-test">Test</button></div>${resDiv('ai')}</div>
       <div class="group"><div class="gt">Replies</div>
-        ${row('Speak replies', tgl('pref', cfg.voice.speak, 'Speak replies', 'voice.speak'), 'Answers like “what’s next” or “news” are read out on the phone.')}
+        ${row('Speak replies', tgl('pref', cfg.voice.speak, 'Speak replies', 'voice.speak'), 'Answers, reminders and timers are read out on the phone.')}
         <div class="btnrow"><button class="btn" data-a="voice">Try a command now</button></div></div>
-      <div class="group"><div class="gt">Things you can say</div><p class="note">Any mode name, such as “movie mode” or “focus”. “Strip blue”, “strip 40”, “aurora”, “screen sync off”. “Bulb warm”, “bulb 30”, “bulb cozy”. “Monitor 70”. “Volume 25”, “pause”, “next”, “projector off”. “25 minute timer”. “What’s next”, “weather”, “news”, “time”.</p></div>`;
+      <div class="group"><div class="gt">Things you can say</div><p class="note">
+        <b>Modes</b> · “movie mode”, “focus”, “lights off”.<br>
+        <b>Devices</b> · “strip blue”, “strip 40”, “aurora”, “screen sync off”, “bulb warm”, “bulb 30”, “monitor 70”, “volume 25”, “pause”.<br>
+        <b>Calendar</b> · “add a meeting with Rahul tomorrow at 4 pm”, “schedule dentist on Friday at 11:30 for an hour”, “what’s on my calendar tomorrow”.<br>
+        <b>Reminders</b> · “remind me to call mom at 6”, “remind me in 20 minutes to stretch”.<br>
+        <b>Timers and alarms</b> · “10 minute timer”, “pasta timer 8 minutes”, “cancel the timer”, “set an alarm for 6:30 am”.<br>
+        <b>Tasks</b> · “add buy milk to my list”, “what’s on my list”, “mark buy milk as done”.<br>
+        <b>Info</b> · “weather”, “news”, “what’s next”.</p></div>`;
   },
   auto() {
     const opts = sel => `<option value="">Nothing</option>${cfg.modes.map(m => `<option value="${m.id}" ${sel === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}`;
@@ -239,6 +252,7 @@ const SEC = {
         <div class="accents">${Object.entries(ACCENTS).map(([k, [n, c]]) => `<button data-a="accent" data-k="${k}" aria-pressed="${cfg.prefs.accent === k}"><i style="background:${c}"></i><span>${n}</span></button>`).join('')}</div>
         <div class="lab">Level on panels</div>${seg('level', [['fill', 'Soft fill'], ['line', 'Thin line']], cfg.prefs.level)}</div>
       <div class="group"><div class="gt">Clock screen</div>
+        <div class="lab">Clock font</div><div class="fonts">${Object.entries(CLOCK_FONTS).map(([k, [n, fam, wt]]) => `<button data-a="clock-font" data-k="${k}" aria-pressed="${cfg.prefs.clockFont === k}"><b style="font-family:${esc(fam)};font-weight:${wt}">10:47</b><span>${n}</span></button>`).join('')}</div>
         <div class="lab">Go back to the clock after</div>${seg('idle', [[30, '30 s'], [45, '45 s'], [120, '2 min'], [300, '5 min'], [0, 'Never']], cfg.prefs.idle)}
         <div class="srow"><div class="sl-t"><div>Night hours</div><div class="note">The clock is dimmer during these hours.</div></div><input class="search tm" type="time" data-f="prefs.nightFrom" value="${cfg.prefs.nightFrom}"><span class="dim">to</span><input class="search tm" type="time" data-f="prefs.nightTo" value="${cfg.prefs.nightTo}"></div></div>
       <div class="group"><div class="gt">Behaviour</div>
@@ -249,7 +263,7 @@ const SEC = {
   about() {
     const names = { wled: 'LED strip', hyp: 'Screen sync', bulb: 'Bulb', hub: 'PC hub', mon: 'Monitor', tv: 'Projector', cal: 'Calendar', wx: 'Weather' };
     return `<div class="group"><div class="gt">Connections</div><div class="box">${Object.entries(names).map(([k, n]) => { const h = Health[k]; return `<div class="conn"><span class="dot ${h ? dotFor(h.state) : ''}"></span><div><div class="nm">${n}</div><div class="ds">${h ? (h.state === 'ok' ? 'Working · checked ' + ago(h.at) + ' ago' : esc(h.msg)) : 'Not checked yet'}</div></div></div>`; }).join('')}</div></div>
-      <div class="group"><div class="gt">Desk panel 2.0</div><p class="note">${IS_APP ? 'Installed app' : RELAY ? 'Running in a browser from the PC hub' : 'Preview'}${PL.WizUdp ? ' · direct bulb control' : ''}</p>
+      <div class="group"><div class="gt">Desk panel 2.1</div><p class="note">${IS_APP ? 'Installed app' : RELAY ? 'Running in a browser from the PC hub' : 'Preview'}${PL.WizUdp ? ' · direct bulb control' : ''}</p>
         <div class="btnrow"><button class="btn danger" data-a="reset">${sheet.confirm === 'reset' ? 'Tap again to reset everything' : 'Reset all settings'}</button></div></div>`;
   }
 };
@@ -323,7 +337,7 @@ function modeEditor(m) {
       ${card('led', 'LED strip', [['keep', 'Leave'], ['off', 'Off'], ['color', 'Colour'], ['effect', 'Effect'], ['sync', 'Sync']], ledBody)}
       ${card('bulb', 'Bulb', [['keep', 'Leave'], ['off', 'Off'], ['white', 'White'], ['color', 'Colour'], ['scene', 'Scene']], bulbBody)}
       ${card('monitor', 'Monitor', [['keep', 'Leave'], ['set', 'Set']], m.monitor.act === 'set' ? slider(`m:${m.id}:monitor.bri`, 'Brightness') : '')}
-      ${card('proj', 'Projector', [['keep', 'Leave'], ['off', 'Turn off'], ['volume', 'Volume']], m.proj.act === 'volume' ? slider(`m:${m.id}:proj.vol`, 'Volume') : '')}
+      ${card('proj', 'Projector', [['keep', 'Leave'], ['on', 'Turn on'], ['off', 'Turn off'], ['volume', 'Volume']], m.proj.act === 'volume' ? slider(`m:${m.id}:proj.vol`, 'Volume') : '')}
     </div>
     <div class="btnrow"><button class="btn pri" data-a="mode-try" data-k="${m.id}">Try it now</button><button class="btn danger" data-a="mode-del" data-k="${m.id}">${sheet.confirm === 'del' + m.id ? 'Tap again to delete' : 'Delete mode'}</button></div>`];
 }
@@ -375,7 +389,7 @@ const A = {
   sheet: el => openSheet(el.dataset.k),
   details: el => openDetails(el.dataset.k),
   'settings-sec': el => openSheet('settings', { sec: el.dataset.k }),
-  'set-sec': el => { sheet.arg = { sec: el.dataset.k }; sheet.confirm = null; sheet.res = {}; },
+  'set-sec': el => { sheet.arg = { sec: el.dataset.k }; sheet.confirm = null; sheet.res = {}; if (el.dataset.k === 'today' && cfg.calendar.device && phoneCal() && !sheet.cals) PL.DeskSystem.listCalendars().then(r => { sheet.cals = r.calendars; renderSheet(true); }).catch(() => {}); },
   'set-dev': el => { sheet.res = {}; if (sheet.kind !== 'settings') openSheet('settings', { sec: 'devices', dev: el.dataset.k }); else sheet.arg = { sec: 'devices', dev: el.dataset.k }; if (el.dataset.k === 'monitor') A['mon-list'](); },
   'set-mode': el => { sheet.arg = { sec: 'modes', mode: el.dataset.k }; },
   clock: () => showClock(), today: () => goToday(), home: () => goHome(),
@@ -423,8 +437,21 @@ const A = {
   'mode-try': el => applyMode(modeById(el.dataset.k)).then(() => toast('Mode applied')),
   'mode-del': el => { const id = el.dataset.k; if (sheet.confirm !== 'del' + id) { sheet.confirm = 'del' + id; return; } cfg.modes = cfg.modes.filter(m => m.id !== id); cfg.home.modes = cfg.home.modes.filter(x => x !== id); ['sunset', 'bedtime'].forEach(k => { if (cfg.auto[k] === id) cfg.auto[k] = ''; }); Store.save(); sheet.confirm = null; sheet.arg = { sec: 'modes' }; },
 
-  'voice-wake': () => { cfg.voice.wake = !cfg.voice.wake; Store.save(); cfg.voice.wake ? Wake.start() : Wake.stop(); },
-  'voice-word': el => { cfg.voice.word = el.dataset.k; Store.save(); Wake.restart(); },
+  'voice-wake': () => { cfg.voice.wake = !cfg.voice.wake; Store.save(); return cfg.voice.wake ? Wake.start() : Wake.stop(); },
+  'ai-test': async () => { if (!cfg.voice.ai.key) return setRes('ai', 'Paste a key first.', 'err'); setRes('ai', 'Asking Gemini…'); const r = await ai('Reply with just the word ready.', null); setRes('ai', /ready/i.test(r || '') ? 'Gemini is working.' : String(r), /ready/i.test(r || '') ? 'ok' : 'err'); },
+  'cal-device': async () => {
+    if (cfg.calendar.device) { cfg.calendar.device = false; Store.save(); return Cal.load(); }
+    if (!phoneCal()) return setRes('caldev', 'This works in the installed app.', 'err');
+    const r = await PL.DeskSystem.calendarAccess().catch(e => ({ granted: false, e }));
+    if (!r.granted) return setRes('caldev', 'Calendar access was not given. Allow it in Android settings › Apps › Desk panel › Permissions.', 'err');
+    cfg.calendar.device = true; Store.save(); await Cal.load();
+    try { sheet.cals = (await PL.DeskSystem.listCalendars()).calendars; } catch (e) {}
+    setRes('caldev', `Connected · ${L.cal.events.length} events in the next week.`, 'ok');
+  },
+  'cal-pick': el => { cfg.calendar.calId = +el.dataset.k; Store.save(); },
+  'clock-font': el => { cfg.prefs.clockFont = el.dataset.k; Store.save(); applyLook(); },
+  'task-tog': el => { const x = cfg.tasks.find(t => t.id === el.dataset.k); if (x) { x.done = !x.done; Store.save(); } },
+  'task-clear': () => { cfg.tasks = cfg.tasks.filter(t => !t.done); Store.save(); },
   reset: () => { if (sheet.confirm !== 'reset') { sheet.confirm = 'reset'; return; } cfg = DEFAULT_CFG(); Store.save(); location.reload(); },
 
   discover: async () => {
@@ -484,7 +511,7 @@ const A = {
   'sym-custom': async () => { const s = fv('_symS').toUpperCase(); if (!s) return; setRes('sym', 'Checking ' + s + '…'); try { const msg = await Markets.test(s); cfg.markets.symbols.push({ s, n: fv('_symN') || s }); Store.save(); setRes('sym', 'Added · ' + msg, 'ok'); Markets.load().then(renderAll); } catch (e) { setRes('sym', 'Could not find ' + s + '. ' + explain(e), 'err'); } },
   'sym-del': el => { cfg.markets.symbols.splice(+el.dataset.k, 1); Store.save(); }
 };
-const NO_RENDER = new Set(['home', 'test', 'wx-search', 'wiz-find', 'mon-list', 'tv-pair', 'tv-pair-finish', 'discover', 'close', 'back', 'sheet', 'clock', 'today', 'voice', 'sym-custom', 'details', 'settings-sec']);
+const NO_RENDER = new Set(['ai-test', 'home', 'test', 'wx-search', 'wiz-find', 'mon-list', 'tv-pair', 'tv-pair-finish', 'discover', 'close', 'back', 'sheet', 'clock', 'today', 'voice', 'sym-custom', 'details', 'settings-sec']);
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]'); if (!el || el.disabled) return;
   const a = el.dataset.a;
@@ -515,7 +542,6 @@ document.addEventListener('change', e => {
   if (f && !f.startsWith('_')) {
     const dev = { 'wled.host': 'wled', 'hyperion.host': 'hyp', 'hyperion.port': 'hyp', 'hyperion.token': 'hyp', 'bulb.ip': 'bulb', 'hub.url': 'hub', 'tv.ip': 'tv', 'calendar.ics': 'cal' }[f];
     if (f === 'tv.ip') Hub.config({ tv_ip: cfg.tv.ip }).catch(() => {});
-    if (f === 'voice.key') Wake.restart();
     if (f.startsWith('prefs.night')) applyNight();
     if (dev) reconnect(dev);
   }
@@ -524,4 +550,12 @@ document.addEventListener('change', e => {
   if (k === 'm-fx') { modeById(t.dataset.k).led.fx = t.value; Store.save(); }
   if (k === 'm-scene') { modeById(t.dataset.k).bulb.scene = +t.value; Store.save(); }
   typingUntil = 0;
+});
+
+/* Typing a task on the Today page and pressing enter adds it. */
+document.addEventListener('submit', e => {
+  const f = e.target; if (f.dataset.form !== 'task') return;
+  e.preventDefault();
+  const inp = f.querySelector('input'), v = inp.value.trim(); if (!v) return;
+  Assist.taskAdd(v); inp.value = ''; renderToday(); f.ownerDocument.querySelector('.taskadd input').focus();
 });
