@@ -12,6 +12,12 @@
     "cleartext": true
   },
   "plugins": {
-    "CapacitorHttp": { "enabled": true }
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "SystemBars": {
+      "insetsHandling": "disable",
+      "hidden": true
+    }
   }
 }

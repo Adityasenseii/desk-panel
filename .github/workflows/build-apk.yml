@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, wip]
   workflow_dispatch:
 
 permissions:
@@ -39,7 +39,8 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          set -o pipefail
+          ./gradlew assembleRelease --no-daemon 2>&1 | tee ../build.log || { grep -E "error:|e: |FAILURE|What went wrong" -A2 ../build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
           mkdir -p ../dist
           cp app/build/outputs/apk/release/app-release.apk ../dist/desk-panel.apk
 
@@ -49,6 +50,7 @@ jobs:
           path: dist/desk-panel.apk
 
       - name: Publish as a release (easy download on the phone)
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}

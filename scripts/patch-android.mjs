@@ -13,7 +13,7 @@ const main = path.join(root, 'android/app/src/main');
 const manifestPath = path.join(main, 'AndroidManifest.xml');
 let m = fs.readFileSync(manifestPath, 'utf8');
 if (!m.includes('usesCleartextTraffic')) m = m.replace('<application', '<application\n        android:usesCleartextTraffic="true"');
-for (const perm of ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.ACCESS_WIFI_STATE', 'android.permission.CHANGE_WIFI_MULTICAST_STATE']) {
+for (const perm of ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.ACCESS_WIFI_STATE', 'android.permission.CHANGE_WIFI_MULTICAST_STATE', 'android.permission.READ_CALENDAR', 'android.permission.WRITE_CALENDAR', 'com.android.alarm.permission.SET_ALARM']) {
   if (!m.includes(perm)) m = m.replace('</manifest>', `    <uses-permission android:name="${perm}" />\n</manifest>`);
 }
 if (!m.includes('android.speech.RecognitionService')) {
@@ -26,6 +26,8 @@ const pkgDir = path.join(main, 'java', ...appId.split('.'));
 fs.mkdirSync(pkgDir, { recursive: true });
 fs.writeFileSync(path.join(pkgDir, 'MainActivity.java'), `package ${appId};
 
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.view.WindowManager;
 import androidx.core.view.WindowCompat;
@@ -37,11 +39,24 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(WizUdpPlugin.class);
+        registerPlugin(DeskSystemPlugin.class);
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (android.os.Build.VERSION.SDK_INT >= 28) {
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+        getWindow().setStatusBarColor(Color.BLACK);
+        getWindow().setNavigationBarColor(Color.BLACK);
+        // Draw under the camera cut-out on every side, so no strip is left uncovered in landscape.
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        } else if (android.os.Build.VERSION.SDK_INT >= 28) {
             getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
+        hideSystemBars();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
         hideSystemBars();
     }
 
@@ -53,6 +68,7 @@ public class MainActivity extends BridgeActivity {
 
     private void hideSystemBars() {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().getDecorView().setPadding(0, 0, 0, 0);
         WindowInsetsControllerCompat c = new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
         c.hide(WindowInsetsCompat.Type.systemBars());
         c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -60,18 +76,18 @@ public class MainActivity extends BridgeActivity {
 }
 `);
 
-// 2b. Local plugin for WiZ bulbs (UDP on the home network).
-fs.writeFileSync(path.join(pkgDir, 'WizUdpPlugin.java'),
-  fs.readFileSync(path.join(root, 'scripts/android/WizUdpPlugin.java'), 'utf8').replace('__PACKAGE__', appId));
+// 2b. Local plugins: WiZ bulbs (UDP on the home network); phone calendar, alarms and timers.
+for (const f of ['WizUdpPlugin.java', 'DeskSystemPlugin.java']) {
+  fs.writeFileSync(path.join(pkgDir, f), fs.readFileSync(path.join(root, 'scripts/android', f), 'utf8').replace('__PACKAGE__', appId));
+}
 
 // 3. Black splash/window background so there is no white flash on launch.
 const stylesPath = path.join(main, 'res/values/styles.xml');
 if (fs.existsSync(stylesPath)) {
   let s = fs.readFileSync(stylesPath, 'utf8');
-  if (!s.includes('android:windowBackground">#000000')) {
-    s = s.replace(/(<style name="AppTheme.NoActionBarLaunch"[^>]*>)/, '$1\n        <item name="android:windowBackground">#000000</item>');
-    fs.writeFileSync(stylesPath, s);
-  }
+  // every theme, not only the launch screen: any uncovered edge then stays black
+  s = s.replace(/(<style name="(AppTheme|AppTheme.NoActionBar|AppTheme.NoActionBarLaunch)"[^>]*>)(?![\s\S]{0,80}windowBackground">#000000)/g, '$1\n        <item name="android:windowBackground">#000000</item>');
+  fs.writeFileSync(stylesPath, s);
 }
 
 console.log('Android project patched for desk panel use.');
