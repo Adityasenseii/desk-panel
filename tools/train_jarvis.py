@@ -226,51 +226,34 @@ for fname in ['embedding_model.onnx', 'embedding_model.tflite',
 
 # ======================= step 5 =======================
 print("==== step 5", flush=True)
-import os, time, numpy as np
-import scipy.io.wavfile as wavfile
+# MIT impulse responses -> 16 kHz WAVs. Reads the downloaded files directly (newer `datasets`
+# versions need torchcodec to decode audio, which is not installed here).
+import os, glob, time, numpy as np, soundfile as sf
+from scipy.signal import resample_poly
 from huggingface_hub import snapshot_download
-import datasets
-
 output_dir = '/content/mit_rirs'
 os.makedirs(output_dir, exist_ok=True)
 if len([f for f in os.listdir(output_dir) if f.endswith('.wav')]) >= 250:
     print(f'  cached: {len(os.listdir(output_dir))} MIT IR WAVs')
 else:
-    # Pre-cache via snapshot_download (more reliable than load_dataset's internal
-    # 10s timeout on 270 file metadata calls).
     for i in range(6):
         try:
-            snapshot_download(repo_id='davidscripka/MIT_environmental_impulse_responses',
-                              repo_type='dataset', etag_timeout=120, max_workers=4)
+            root = snapshot_download(repo_id='davidscripka/MIT_environmental_impulse_responses', repo_type='dataset', etag_timeout=120, max_workers=4)
             break
         except Exception as e:
-            wait = 15 * (i+1)
-            print(f'  snapshot_download attempt {i+1}/6: {type(e).__name__}: {str(e)[:80]} â€” sleep {wait}s')
-            time.sleep(wait)
-    # Load + convert
-    for attempt in range(4):
-        try:
-            rir_dataset = datasets.load_dataset('davidscripka/MIT_environmental_impulse_responses',
-                                                split='train', streaming=False)
-            break
-        except Exception as e:
-            print(f'  load_dataset attempt {attempt+1}: {type(e).__name__}: {str(e)[:120]}')
-            time.sleep(20 * (attempt + 1))
+            print(f'  snapshot_download attempt {i+1}/6: {type(e).__name__}: {str(e)[:120]}'); time.sleep(15 * (i + 1))
     else:
-        raise RuntimeError('load_dataset failed for MIT IRs')
-    n = 0
-    for i, row in enumerate(rir_dataset):
-        out = f'{output_dir}/{i:04d}.wav'
-        if os.path.exists(out): continue
-        audio = row['audio']
-        sr = audio['sampling_rate']
-        arr = np.asarray(audio['array'])
-        if sr != 16000:
-            from scipy.signal import resample_poly
-            arr = resample_poly(arr, 16000, sr)
-        arr = (arr * 32767).clip(-32768, 32767).astype(np.int16)
-        wavfile.write(out, 16000, arr); n += 1
-    print(f'  âœ“ wrote {n} new WAVs (total {len(os.listdir(output_dir))})')
+        raise RuntimeError('MIT IR download failed')
+    files = sorted(glob.glob(os.path.join(root, '**', '*.wav'), recursive=True) + glob.glob(os.path.join(root, '**', '*.flac'), recursive=True))
+    print(f'  {len(files)} impulse response files in {root}')
+    for i, p in enumerate(files):
+        arr, sr = sf.read(p, dtype='float32', always_2d=True)
+        arr = arr[:, 0]
+        if sr != 16000: arr = resample_poly(arr, 16000, sr)
+        sf.write(f'{output_dir}/{i:04d}.wav', (np.clip(arr, -1, 1) * 32767).astype(np.int16), 16000)
+    n = len(os.listdir(output_dir)); print(f'  wrote {n} WAVs')
+    assert n >= 100, 'too few impulse responses'
+
 
 # ======================= step 6 =======================
 print("==== step 6", flush=True)
