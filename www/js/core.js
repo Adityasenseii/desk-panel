@@ -45,7 +45,7 @@ function defaultModes() {
   ];
 }
 const DEFAULT_CFG = () => ({
-  v: 3,
+  v: 4,
   demo: false,
   wled: { host: '' },
   hyperion: { host: '', port: 8090, token: '', instance: 0 },
@@ -66,7 +66,16 @@ const DEFAULT_CFG = () => ({
   home: { panels: ['led', 'bulb', 'monitor', 'proj'], modes: ['focus', 'evening', 'off'], next: true, weather: true, today: true },
   info: { widgets: ['agenda', 'tasks', 'news', 'markets', 'weather'] },
   modes: defaultModes(),
-  voice: { wake: false, phrase: 'jarvis', sens: 0.55, speak: true, ai: { key: '', model: 'gemini-flash-latest' } },
+  voice: {
+    wake: false, phrase: 'jarvis', sens: 0.55, speak: true, name: '', followUp: true, bargeIn: true,
+    /* auto = Kokoro on the PC hub when it is on, else Piper on the phone, else the phone's own voice */
+    tts: { engine: 'auto', kokoro: 'bm_george', piper: 'vits-piper-en_GB-alan-medium', system: '', speed: 1.0 },
+    /* brain: gemini (free key) or openai = any OpenAI-compatible server (Ollama, LM Studio, Groq, Hermes…) */
+    ai: { provider: 'gemini', key: '', model: 'gemini-flash-latest', url: '', okey: '', omodel: '' },
+    clap: { on: false, action: 'listen' },
+    memory: []
+  },
+  proactive: { brief: true, briefFrom: '06:00', briefTo: '12:00', meetSpeak: true, meetMin: 5, suggest: true, suggestAt: '21:00', suggestMode: 'movie' },
   auto: { sunset: '', bedtime: '', meeting: true },
   prefs: { idle: 45, nightFrom: '23:00', nightTo: '07:00', h24: false, ampm: true, focus: 25, accent: 'mist', level: 'fill', tapOutside: true, haptics: true, clockFont: 'tall' },
   fav: { colors: ['#ffd2a0', '#ff9a4d', '#ffffff', '#a8c8ff', '#4d6bff', '#a46bff', '#ff4f7b', '#ff3b1f'], effects: ['Solid', 'Breathe', 'Aurora', 'Colorloop', 'Rainbow', 'Fire 2012', 'Pacifica', 'Candle'] }
@@ -97,6 +106,7 @@ const Store = {
         if (saved.info && Array.isArray(saved.info.widgets) && !saved.info.widgets.includes('tasks')) saved.info.widgets.splice(1, 0, 'tasks');
         saved.v = 3;
       }
+      if (saved.v < 4) saved.v = 4;                // v4: voice engines, brain, clap, proactive (new keys come from the defaults)
       cfg = deepMerge(DEFAULT_CFG(), saved);
       return true;
     } catch (e) { return false; }

@@ -1,0 +1,77 @@
+name: Train the "Jarvis" wake word
+
+# Run by hand from the Actions tab (Run workflow). Takes about 2 to 4 hours on GitHub's free runners.
+# When it finishes, www/wake/jarvis.onnx is committed to main, which builds a new APK that uses it.
+on:
+  workflow_dispatch:
+    inputs:
+      samples:
+        description: Synthetic "Jarvis" clips to generate (more = better, slower)
+        default: '3000'
+      steps:
+        description: Training steps
+        default: '20000'
+      commit:
+        description: Commit the model to main when done
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          sudo docker image prune --all --force > /dev/null 2>&1 || true
+          sudo mkdir -p /content && sudo chown "$USER" /content
+          df -h /
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: System packages
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq cmake espeak-ng espeak-ng-data libespeak-ng-dev libsndfile1 pkg-config build-essential ffmpeg unzip libarchive-tools > /dev/null
+
+      - name: PyTorch (CPU build)
+        run: python -m pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Train
+        env:
+          N_SAMPLES: ${{ inputs.samples }}
+          STEPS: ${{ inputs.steps }}
+          OUT: ${{ github.workspace }}/www/wake/jarvis.onnx
+          PYTHONUNBUFFERED: '1'
+        run: python tools/train_jarvis.py
+
+      - name: Check the model loads
+        run: python -c "import onnxruntime as o; s=o.InferenceSession('www/wake/jarvis.onnx'); print([ (i.name, i.shape) for i in s.get_inputs()])"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-wake-word
+          path: www/wake/jarvis.onnx
+
+      - name: Commit the model
+        if: inputs.commit
+        run: |
+          git config user.name "desk-panel-bot"
+          git config user.email "desk-panel-bot@users.noreply.github.com"
+          git pull --rebase origin main
+          git add www/wake/jarvis.onnx
+          git commit -m "Wake word: trained model for plain 'Jarvis'"
+          git push origin HEAD:main
+
+      - name: Build a new APK with it
+        if: inputs.commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build-apk.yml --ref main

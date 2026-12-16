@@ -31,6 +31,7 @@ It prints the hub address (your PC's IP), plus a link for testing in a browser.
 
 - **Firewall:** allow Python on private networks when Windows asks.
 - **Start with Windows:** put a shortcut to `pythonw hub.py` in `shell:startup`.
+- **Jarvis's voice:** the hub also runs the Kokoro voice. After updating `hub.py`, run `pip install -r requirements.txt` again; the first start downloads the voice (about 120 MB).
 
 ## 2. Try it before installing (optional)
 
@@ -90,32 +91,48 @@ In the app: Settings › Devices › **Find devices on my network**. This search
 
 ## 5. Voice assistant ("Jarvis")
 
-Settings › Voice:
+Everything here is free. Settings › Voice:
 
-1. Turn on **Listen for the wake word** and allow the microphone. The wake word is **Jarvis**; you can switch to **Hey Jarvis**, which is the most reliable.
+**Wake word**
+1. Turn on **Listen for the wake word** and allow the microphone. The wake word is **Jarvis**; **Hey Jarvis** is the most reliable.
 2. Say "Jarvis". The **Heard** bar should pass the mark. Raise **Sensitivity** if it misses you, lower it if it triggers by itself.
-3. Say "Jarvis", pause until the listening ring appears, then say the command. Saying it in one breath ("Jarvis movie mode") won't wake it.
+3. Say "Jarvis", pause until the listening ring appears, then speak. Saying it in one breath ("Jarvis movie mode") won't wake it.
+4. Optional: **Double clap** (two quick claps, then quiet) starts listening, gives the briefing or runs a mode. It works with the wake word off.
 
-The wake word runs on the phone with the open-source openWakeWord model: no account, no key, nothing sent anywhere. After it, Android's speech recognition hears the command, and the phone works out what to do.
+The wake word runs on the phone with openWakeWord: no account, nothing sent anywhere. Android's speech recognition then hears the command.
 
-Calendar: Settings › Today page › **Use the phone's calendar**. Events and reminders you add by voice go into your Google Calendar on the phone, and the Today page shows every calendar on the phone.
+**Making plain "Jarvis" reliable.** The built-in model was trained on "Hey Jarvis", so plain "Jarvis" is caught about half the time. Train a model for "jarvis":
+- On GitHub: Actions › **Train the "Jarvis" wake word** › Run workflow. It takes 2 to 4 hours, then commits `www/wake/jarvis.onnx` and builds a new APK. Install that APK.
+- Or in Colab (faster on a GPU): https://github.com/alfiedennen/openwakeword-colab-2026, with `TARGET_PHRASE = ['jarvis']` and `MODEL_NAME = 'jarvis'`. Upload the `.onnx` to `www/wake/jarvis.onnx`.
 
-**Making plain "Jarvis" reliable.** The built-in model was trained on "Hey Jarvis", so plain "Jarvis" is caught only about half the time. To fix that, train a model for the word "jarvis" (free, about an hour, all in the browser):
-1. Open the Colab notebook from this guide: https://community.home-assistant.io/t/colab-notebooks-to-train-your-custom-openwakeword-or-microwakeword/1026635 (use the openWakeWord one).
-2. Set the wake word to `jarvis`, choose Runtime › Run all, and wait. Download the `.onnx` file it makes.
-3. Rename it to `jarvis.onnx`. On GitHub, open `www/wake/` in this repo, choose Add file › Upload files, and upload it. A new APK builds by itself.
-4. Install the new APK. The app uses `jarvis.onnx` automatically when the wake word is set to Jarvis.
+**Jarvis's voice** (all free and local):
+| Engine | Runs on | Notes |
+| --- | --- | --- |
+| Kokoro | The PC hub | Best quality. Install with `pip install -r requirements.txt`; the hub downloads the voice (about 120 MB) the first time. |
+| Piper | The phone, offline | Settings › Voice › Piper › Download a voice (about 65 MB, once). |
+| Phone voice | The phone | Android's own text-to-speech, the last fallback. |
 
-Optional smart answers: paste a free Gemini key (aistudio.google.com › Get API key) in Settings › Voice. It's only used for requests the phone can't understand on its own, such as general questions or unusual wording.
+**Best available** uses Kokoro when the laptop is on, Piper when it isn't. **Save common phrases to the phone** stores the Kokoro audio for frequent replies ("Lights off.", each mode name…), so those play instantly with the Kokoro voice even when the laptop is off. Try voices first in your browser: Kokoro at https://hf.co/spaces/hexgrad/Kokoro-TTS, Piper at https://rhasspy.github.io/piper-samples.
+
+**Brain** (optional). Modes, lights, timers, reminders, tasks and the calendar work on the phone without one. A brain understands free wording, answers questions, remembers things you tell it, and can do several things in one sentence ("turn off the bulb and set the strip to blue"). It calls the panel's controls itself.
+- **Gemini:** a free key from aistudio.google.com › Get API key.
+- **My own AI server:** any OpenAI-compatible server, for example Ollama or LM Studio on the laptop (`http://192.168.101.200:11434/v1` with a tool-capable model such as `qwen3:8b`), or Groq's free tier. Hermes Agent's API server also works (port 8642, set `API_SERVER_ENABLED=true`, a key, and a host other than 127.0.0.1); it answers with its own memory and tools, but it doesn't use the panel's controls, so device commands still go through the phone.
+
+**Conversation:** after a reply Jarvis keeps listening for a few seconds, so you can answer or ask more without the wake word. Say the wake word while he's talking to interrupt; tapping the screen also stops him.
+
+**Jarvis speaks first** (Settings › Automations): a spoken heads-up before each event, a morning briefing the first time you tap the clock each morning ("brief me" works any time), and an evening suggestion such as "Shall I switch to movie mode?" that you answer yes or no.
+
+Calendar: Settings › Today page › **Use the phone's calendar**. Events and reminders you add by voice go into your Google Calendar on the phone.
 
 Things you can say:
 - Modes: "movie mode", "focus", "lights off"
 - Devices: "strip blue", "strip 40", "aurora", "screen sync off", "bulb warm", "bulb 30", "monitor 70", "volume 25", "pause"
-- Calendar: "add a meeting with Rahul tomorrow at 4 pm", "schedule dentist on Friday at 11:30 for an hour", "what's on my calendar tomorrow", "what's next"
+- Calendar: "add a meeting with Rahul tomorrow at 4 pm", "what's on my calendar tomorrow", "what's next"
 - Reminders: "remind me to call mom at 6", "remind me in 20 minutes to stretch"
-- Timers and alarms: "10 minute timer", "pasta timer 8 minutes", "cancel the timer", "set an alarm for 6:30 am"
+- Timers and alarms: "10 minute timer", "cancel the timer", "set an alarm for 6:30 am"
 - Tasks: "add buy milk to my list", "what's on my list", "mark buy milk as done"
-- Info: "weather", "news"
+- Day: "brief me", "weather", "news"
+- With a brain: anything, such as "dim everything and put on something cosy" or "remember that my standup is at 10"
 
 Keep the screen on and the app open (it is a desk panel). Android only lets an app use the microphone while it's on screen.
 

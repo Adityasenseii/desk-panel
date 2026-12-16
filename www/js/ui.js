@@ -249,7 +249,8 @@ const SL = {
   'bulb-sp': { get: () => Math.round((L.bulb.speed - 10) / 1.9), set: Act.bulbSpeed, fmt: v => Math.round(v) + '%' },
   'mon-bri': { get: () => L.mon.bri ?? 0, set: Act.monBri, fmt: v => v + '%' },
   'tv-vol': { get: () => L.tv.online ? L.tv.vol : 0, set: Act.tvVol, fmt: v => L.tv.online ? v + '%' : 'Off' },
-  'voice-sens': { get: () => Math.round(cfg.voice.sens * 100), set: (p, f) => { cfg.voice.sens = clamp(p, 10, 100) / 100; Store.save(); Wake.setThreshold(); }, fmt: v => v + '%' }
+  'voice-sens': { get: () => Math.round(cfg.voice.sens * 100), set: (p, f) => { cfg.voice.sens = clamp(p, 10, 100) / 100; Store.save(); Wake.setThreshold(); }, fmt: v => v + '%' },
+  'tts-speed': { get: () => Math.round((cfg.voice.tts.speed - 0.7) / 0.006), set: p => { cfg.voice.tts.speed = Math.round((0.7 + clamp(p, 0, 100) * 0.006) * 20) / 20; Store.save(); }, fmt: () => cfg.voice.tts.speed.toFixed(2) + '×' }
 };
 /* Mode editor sliders: m:<modeId>:<device>.<field> */
 function getSL(key) {
@@ -345,7 +346,7 @@ document.addEventListener('pointerdown', () => wake(), true);
   const c = $('#clockscr'); let t = null, h = false;
   c.addEventListener('pointerdown', () => { h = false; t = setTimeout(() => { h = true; openHome(); openSheet('settings'); }, 800); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => c.addEventListener(ev, () => clearTimeout(t)));
-  c.addEventListener('click', () => { if (h) { h = false; return; } openHome(); });
+  c.addEventListener('click', () => { if (h) { h = false; return; } openHome(); presence(); });
 })();
 
 /* ================= Polling ================= */
@@ -372,15 +373,16 @@ function automations() {
   if (cfg.auto.sunset && L.wx && L.wx.sunset && now >= L.wx.sunset && now - L.wx.sunset < 3 * 3600e3 && ran.sunset !== today) { ran.sunset = today; const m = modeById(cfg.auto.sunset); if (m) { applyMode(m); toast('Sunset · ' + m.name + ' mode'); } }
   if (cfg.auto.bedtime && nowM() === toM(cfg.prefs.nightFrom) && ran.bed !== today) { ran.bed = today; const m = modeById(cfg.auto.bedtime); if (m) applyMode(m); }
   const e = nextEvent();
-  if (cfg.auto.meeting && e && e.start - now > 0 && e.start - now <= 5 * 60e3) { const id = e.start.getTime() + (e.title || ''); if (ran.meet !== id) { ran.meet = id; buzz('HEAVY'); toast(`${e.title || 'Event'} starts ${inMin(e.start)}`, 6000); } }
+  proactive();
+  if (cfg.auto.meeting && !cfg.proactive.meetSpeak && e && e.start - now > 0 && e.start - now <= 5 * 60e3) { const id = e.start.getTime() + (e.title || ''); if (ran.meet !== id) { ran.meet = id; buzz('HEAVY'); toast(`${e.title || 'Event'} starts ${inMin(e.start)}`, 6000); } }
 }
 setInterval(() => {
   const T = L.timer;
   if (T.running && Date.now() >= T.end) {
     const what = T.label ? T.label + (/timer$/i.test(T.label) ? '' : ' timer') : 'Focus session';
-    T.running = false; buzz('HEAVY'); toast(what + ' done', 8000); Wake.pause().then(() => speak(what + ' is done.')).then(() => Wake.resume());
+    T.running = false; buzz('HEAVY'); toast(what + ' done', 8000); announce(T.label || 'Timer', what + ' is done.', { hold: 8000 });
     if (T.label) { T.label = ''; T.dur = (cfg.prefs.focus || 25) * 60; } T.left = T.dur;
-    if (isClock()) openHome(); else renderAll();
+    if (!isClock()) renderAll();
   }
   checkReminders();
   const wp = $('[data-live="wakepeak"]'); if (wp) { wp.style.setProperty('--p', Math.round(Wake.peak * 100) + '%'); wp.style.setProperty('--t', Math.round(Wake.threshold() * 100) + '%'); }
@@ -408,7 +410,7 @@ if (PL.App) PL.App.addListener('backButton', () => { if ($('#voice').classList.c
   showClock();
   refresh(true);
   setTimeout(loop, 4000);
-  if (cfg.voice.wake) setTimeout(() => Wake.start(), 1500);
+  if (Wake.wanted()) setTimeout(() => Wake.start(), 1500);
   if (document.fonts) document.fonts.ready.then(fitClock);
   let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { fitClock(); if (!drag) { if (!onToday()) goHome(false); renderAll(); } }, 120); });
 })();

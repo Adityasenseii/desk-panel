@@ -218,34 +218,86 @@ const SEC = {
   },
   voice() {
     const st = !cfg.voice.wake ? 'Off' : Wake.active ? 'Listening for “' + WAKE_PHRASE() + '”' : Wake.busy ? 'Starting…' : (Wake.err || 'Not running');
+    const V = cfg.voice, T = V.tts, A = V.ai;
+    const opt = (list, cur) => list.map(([k, n]) => `<option value="${esc(k)}" ${k === cur ? 'selected' : ''}>${esc(n)}</option>`).join('');
+    const engineName = { kokoro: 'Kokoro on the PC · ' + (KOKORO_VOICES.find(x => x[0] === T.kokoro) || [, T.kokoro])[1], piper: 'Piper on the phone · ' + (PIPER_VOICES.find(x => x[0] === T.piper) || [, ''])[1], system: 'the phone’s own voice' }[Voice.current()];
+    const hubLine = !cfg.hub.url ? 'Needs the PC hub.' : { ready: 'Ready on the PC hub.', downloading: 'The hub is downloading the voice (about 120 MB, once).', loading: 'Starting on the hub…', missing: 'Not installed on the hub. On the laptop run: python -m pip install -r requirements.txt, then restart the hub.', error: 'The hub could not start it: ' + (Voice.hubErr || ''), unreachable: 'The hub is not reachable right now. The phone voice is used until it is back.' }[Voice.hub] || 'Checking the hub…';
+    const piperRows = PIPER_VOICES.map(([k, n]) => {
+      const have = Voice.voices.includes(k), dl = Voice.dl === k;
+      return `<div class="conn"><div><div class="nm">${esc(n)}</div><div class="ds">${dl ? 'Downloading… ' + Voice.dlPct + '%' : have ? (T.piper === k ? 'In use' : 'Downloaded') : 'About 65 MB, once'}</div></div>
+        ${have ? (T.piper === k ? `<button class="btn" data-a="piper-del" data-k="${k}">Remove</button>` : `<button class="btn" data-a="piper-use" data-k="${k}">Use</button>`) : dl ? '' : `<button class="btn" data-a="piper-get" data-k="${k}">Download</button>`}</div>`;
+    }).join('');
+    const clapActs = [['listen', 'Start listening'], ['brief', 'Give the briefing'], ...cfg.modes.map(m => [m.id, m.name + ' mode'])];
     return `<div class="group"><div class="gt">Wake word</div>
-        ${row('Listen for the wake word', tgl('voice-wake', cfg.voice.wake, 'Wake word'), esc(st))}
-        <div class="lab">Wake word</div>${seg('wake-phrase', [['jarvis', 'Jarvis'], ['hey', 'Hey Jarvis']], cfg.voice.phrase)}
+        ${row('Listen for the wake word', tgl('voice-wake', V.wake, 'Wake word'), esc(st))}
+        <div class="lab">Wake word</div>${seg('wake-phrase', [['jarvis', 'Jarvis'], ['hey', 'Hey Jarvis']], V.phrase)}
         ${slider('voice-sens', 'Sensitivity')}
         <div class="meter"><span>Heard</span><i data-live="wakepeak" style="--p:0%"></i><em class="note">Say “${WAKE_PHRASE()}” to test. The bar should pass the mark.</em></div>
-        <p class="note">Detected on the phone with open-source openWakeWord: no account, no key, and no audio leaves the phone until you speak a command. Say “${WAKE_PHRASE()}”, pause until the ring, then speak. ${cfg.voice.phrase === 'jarvis' && Wake.model !== 'jarvis' ? 'The built-in model is trained on “Hey Jarvis”, so plain “Jarvis” is caught only about half the time and can wake on similar words. Add a model trained for “Jarvis” (see the README) to make it reliable.' : ''} Higher sensitivity hears you from further away but may trigger by mistake.</p></div>
-      <div class="group"><div class="gt">Smart answers (optional)</div>
-        ${field('voice.ai.key', 'Gemini API key', cfg.voice.ai.key, 'Paste your key', 'password', 'Free at aistudio.google.com › Get API key. Used only when the phone cannot understand a request itself, such as general questions or unusual wording. Commands like modes, lights, timers, reminders, tasks and calendar work without it.')}
-        <div class="btnrow"><button class="btn" data-a="ai-test">Test</button></div>${resDiv('ai')}</div>
-      <div class="group"><div class="gt">Replies</div>
-        ${row('Speak replies', tgl('pref', cfg.voice.speak, 'Speak replies', 'voice.speak'), 'Answers, reminders and timers are read out on the phone.')}
+        <p class="note">Detected on the phone with open-source openWakeWord: no account, no key, and no audio leaves the phone until you speak a command. Say “${WAKE_PHRASE()}”, pause until the ring, then speak. ${V.phrase === 'jarvis' && Wake.model !== 'jarvis' ? 'The built-in model is trained on “Hey Jarvis”, so plain “Jarvis” is caught only about half the time and can wake on similar words. Add a model trained for “Jarvis” (see the README) to make it reliable.' : ''}</p>
+        ${row('Double clap', tgl('clap-tog', V.clap.on, 'Double clap'), 'Two quick claps, then quiet. Works with the wake word off too.')}
+        ${V.clap.on ? `<label class="selrow"><span>Double clap will</span><select data-in="set:voice.clap.action">${opt(clapActs, V.clap.action)}</select></label>` : ''}</div>
+
+      <div class="group"><div class="gt">Jarvis’s voice</div>
+        ${row('Speak replies', tgl('pref', V.speak, 'Speak replies', 'voice.speak'), 'Now speaking with ' + esc(engineName) + '.')}
+        ${seg('tts-engine', [['auto', 'Best available'], ['kokoro', 'Kokoro'], ['piper', 'Piper'], ['system', 'Phone']], T.engine)}
+        <p class="note">Best available uses Kokoro on the PC hub when the laptop is on, Piper on the phone when it isn’t, and the phone’s own voice as a last resort. All free.</p>
+        ${slider('tts-speed', 'Speed')}
+        <div class="btnrow"><button class="btn pri" data-a="tts-hear">Hear it</button></div>
+        <div class="lab">Kokoro (PC hub, best quality)</div>
+        <label class="selrow"><span>Voice</span><select data-in="set:voice.tts.kokoro">${opt(KOKORO_VOICES, T.kokoro)}</select></label>
+        <p class="note">${esc(hubLine)} ${Voice.clipCount ? `${Voice.clipCount} phrases are saved on the phone and play instantly, even with the laptop off.` : ''}</p>
+        <div class="btnrow"><button class="btn" data-a="tts-prep">Save common phrases to the phone</button></div>${resDiv('prep')}
+        <div class="lab">Piper (on the phone, offline)</div>
+        ${IS_APP ? piperRows : '<p class="note">Piper voices work in the installed app.</p>'}${resDiv('piper')}
+        <div class="lab">Phone voice</div>
+        <div class="btnrow"><button class="btn" data-a="tts-sys">Android voice settings</button></div></div>
+
+      <div class="group"><div class="gt">Brain</div>
+        <p class="note">Commands such as modes, lights, timers, reminders, tasks and calendar work on the phone without one. The brain answers everything else, understands free wording, and can do several things at once.</p>
+        ${seg('ai-provider', [['gemini', 'Gemini (free key)'], ['openai', 'My own AI server']], A.provider)}
+        ${A.provider === 'openai'
+          ? `${field('voice.ai.url', 'Server address', A.url, 'http://192.168.101.200:11434/v1', 'text', 'Any OpenAI-compatible server: Ollama or LM Studio on the laptop, Groq’s free tier, or Hermes Agent’s API server. Pick a model that supports tools.')}
+             ${field('voice.ai.omodel', 'Model', A.omodel, 'qwen3:8b')}
+             ${field('voice.ai.okey', 'API key (if it needs one)', A.okey, '', 'password')}`
+          : `${field('voice.ai.key', 'Gemini API key', A.key, 'Paste your key', 'password', 'Free at aistudio.google.com › Get API key.')}
+             ${field('voice.ai.model', 'Model', A.model, 'gemini-flash-latest')}`}
+        <div class="btnrow"><button class="btn" data-a="ai-test">Test</button></div>${resDiv('ai')}
+        ${field('voice.name', 'What should Jarvis call you?', V.name, 'Your first name')}
+        <div class="lab">Remembered</div>
+        ${V.memory.length ? V.memory.map((m, i) => `<div class="conn"><div class="nm">${esc(m)}</div><button class="btn" data-a="mem-del" data-k="${i}">Forget</button></div>`).join('') : '<p class="note">Nothing yet. Say “remember that I take my coffee black”.</p>'}</div>
+
+      <div class="group"><div class="gt">Conversation</div>
+        ${row('Keep listening after a reply', tgl('pref', V.followUp, 'Follow-up', 'voice.followUp'), 'For a few seconds, so you can answer or ask more without the wake word.')}
+        ${row('Interrupt by saying the wake word', tgl('pref', V.bargeIn, 'Interrupt', 'voice.bargeIn'), 'Say “' + WAKE_PHRASE() + '” while Jarvis is talking to cut in. Tapping the screen also stops him.')}
         <div class="btnrow"><button class="btn" data-a="voice">Try a command now</button></div></div>
+
       <div class="group"><div class="gt">Things you can say</div><p class="note">
         <b>Modes</b> · “movie mode”, “focus”, “lights off”.<br>
         <b>Devices</b> · “strip blue”, “strip 40”, “aurora”, “screen sync off”, “bulb warm”, “bulb 30”, “monitor 70”, “volume 25”, “pause”.<br>
-        <b>Calendar</b> · “add a meeting with Rahul tomorrow at 4 pm”, “schedule dentist on Friday at 11:30 for an hour”, “what’s on my calendar tomorrow”.<br>
+        <b>Calendar</b> · “add a meeting with Rahul tomorrow at 4 pm”, “what’s on my calendar tomorrow”.<br>
         <b>Reminders</b> · “remind me to call mom at 6”, “remind me in 20 minutes to stretch”.<br>
-        <b>Timers and alarms</b> · “10 minute timer”, “pasta timer 8 minutes”, “cancel the timer”, “set an alarm for 6:30 am”.<br>
+        <b>Timers and alarms</b> · “10 minute timer”, “cancel the timer”, “set an alarm for 6:30 am”.<br>
         <b>Tasks</b> · “add buy milk to my list”, “what’s on my list”, “mark buy milk as done”.<br>
-        <b>Info</b> · “weather”, “news”, “what’s next”.</p></div>`;
+        <b>Day</b> · “brief me”, “weather”, “news”, “what’s next”.<br>
+        <b>With a brain</b> · “dim everything and put on something cosy”, “turn off the bulb and set the strip to blue”, “remember that my standup is at 10”, any question.</p></div>`;
   },
   auto() {
+    const P = cfg.proactive;
     const opts = sel => `<option value="">Nothing</option>${cfg.modes.map(m => `<option value="${m.id}" ${sel === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}`;
     return `<div class="group">
       <label class="selrow"><span>At sunset, run</span><select data-in="auto.sunset">${opts(cfg.auto.sunset)}</select></label>
       <p class="note">${cfg.weather.lat == null && !cfg.demo ? 'Needs your city (Today page settings) to know when sunset is.' : 'Uses today’s sunset time for your city.'}</p>
       <label class="selrow"><span>At bedtime (${cfg.prefs.nightFrom}), run</span><select data-in="auto.bedtime">${opts(cfg.auto.bedtime)}</select></label>
       ${row('Heads-up before events', tgl('pref', cfg.auto.meeting, 'Heads-up before events', 'auto.meeting'), 'Vibrates and shows the event 5 minutes before it starts, also on the clock screen.')}
+    </div>
+    <div class="group"><div class="gt">Jarvis speaks first</div>
+      ${row('Say when an event is coming up', tgl('pref', P.meetSpeak, 'Spoken heads-up', 'proactive.meetSpeak'), 'Spoken on the panel before each calendar event.')}
+      ${P.meetSpeak ? `<div class="lab">How long before</div>${seg('meet-min', [[2, '2 min'], [5, '5 min'], [10, '10 min'], [15, '15 min']], P.meetMin)}` : ''}
+      ${row('Morning briefing', tgl('pref', P.brief, 'Morning briefing', 'proactive.brief'), 'The first time you tap the clock each morning: weather, your day, tasks. Or say “brief me” any time.')}
+      ${P.brief ? `<label class="selrow"><span>Between</span><span class="inline"><input type="time" data-in="set:proactive.briefFrom" value="${P.briefFrom}"><input type="time" data-in="set:proactive.briefTo" value="${P.briefTo}"></span></label>` : ''}
+      ${row('Evening suggestion', tgl('pref', P.suggest, 'Evening suggestion', 'proactive.suggest'), 'Jarvis asks once a day if you want a mode. Answer yes or no.')}
+      ${P.suggest ? `<label class="selrow"><span>At</span><input type="time" data-in="set:proactive.suggestAt" value="${P.suggestAt}"></label>
+        <label class="selrow"><span>Suggest</span><select data-in="set:proactive.suggestMode">${cfg.modes.map(m => `<option value="${m.id}" ${P.suggestMode === m.id ? 'selected' : ''}>${esc(m.name)} mode</option>`).join('')}</select></label>` : ''}
     </div>`;
   },
   display() {
@@ -390,7 +442,7 @@ const A = {
   sheet: el => openSheet(el.dataset.k),
   details: el => openDetails(el.dataset.k),
   'settings-sec': el => openSheet('settings', { sec: el.dataset.k }),
-  'set-sec': el => { sheet.arg = { sec: el.dataset.k }; sheet.confirm = null; sheet.res = {}; if (el.dataset.k === 'today' && cfg.calendar.device && phoneCal() && !sheet.cals) PL.DeskSystem.listCalendars().then(r => { sheet.cals = r.calendars; renderSheet(true); }).catch(() => {}); },
+  'set-sec': el => { if (el.dataset.k === 'voice') Voice.refresh().then(() => renderSheet(true)); sheet.arg = { sec: el.dataset.k }; sheet.confirm = null; sheet.res = {}; if (el.dataset.k === 'today' && cfg.calendar.device && phoneCal() && !sheet.cals) PL.DeskSystem.listCalendars().then(r => { sheet.cals = r.calendars; renderSheet(true); }).catch(() => {}); },
   'set-dev': el => { sheet.res = {}; if (sheet.kind !== 'settings') openSheet('settings', { sec: 'devices', dev: el.dataset.k }); else sheet.arg = { sec: 'devices', dev: el.dataset.k }; if (el.dataset.k === 'monitor') A['mon-list'](); },
   'set-mode': el => { sheet.arg = { sec: 'modes', mode: el.dataset.k }; },
   clock: () => showClock(), today: () => goToday(), home: () => goHome(),
@@ -439,7 +491,12 @@ const A = {
   'mode-del': el => { const id = el.dataset.k; if (sheet.confirm !== 'del' + id) { sheet.confirm = 'del' + id; return; } cfg.modes = cfg.modes.filter(m => m.id !== id); cfg.home.modes = cfg.home.modes.filter(x => x !== id); ['sunset', 'bedtime'].forEach(k => { if (cfg.auto[k] === id) cfg.auto[k] = ''; }); Store.save(); sheet.confirm = null; sheet.arg = { sec: 'modes' }; },
 
   'voice-wake': () => { cfg.voice.wake = !cfg.voice.wake; Store.save(); return cfg.voice.wake ? Wake.start() : Wake.stop(); },
-  'ai-test': async () => { if (!cfg.voice.ai.key) return setRes('ai', 'Paste a key first.', 'err'); setRes('ai', 'Asking Gemini…'); const r = await ai('Reply with just the word ready.', null); setRes('ai', /ready/i.test(r || '') ? 'Gemini is working.' : String(r), /ready/i.test(r || '') ? 'ok' : 'err'); },
+  'ai-test': async () => {
+    if (!Brain.configured()) return setRes('ai', cfg.voice.ai.provider === 'openai' ? 'Add the server address first.' : 'Paste a key first.', 'err');
+    setRes('ai', 'Asking ' + Brain.label() + '…');
+    try { const r = cfg.voice.ai.provider === 'openai' ? await Brain.openai('Reply with just the word ready.') : await Brain.gemini('Reply with just the word ready.'); setRes('ai', /ready/i.test(r || '') ? Brain.label() + ' is working.' : 'It answered: ' + r, /ready/i.test(r || '') ? 'ok' : 'err'); }
+    catch (e) { setRes('ai', explain(e), 'err'); }
+  },
   'cal-device': async () => {
     if (cfg.calendar.device) { cfg.calendar.device = false; Store.save(); return Cal.load(); }
     if (!phoneCal()) return setRes('caldev', 'This works in the installed app.', 'err');
@@ -449,6 +506,27 @@ const A = {
     try { sheet.cals = (await PL.DeskSystem.listCalendars()).calendars; } catch (e) {}
     setRes('caldev', `Connected · ${L.cal.events.length} events in the next week.`, 'ok');
   },
+  'clap-tog': () => { cfg.voice.clap.on = !cfg.voice.clap.on; Store.save(); return Wake.reload(); },
+  'tts-engine': el => { cfg.voice.tts.engine = el.dataset.k; Store.save(); },
+  'tts-hear': () => Voice.say(`${new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 17 ? 'Good afternoon' : 'Good evening'}${cfg.voice.name ? ', ' + cfg.voice.name : ''}. All systems are ready. Movie mode is one word away.`),
+  'tts-prep': async () => {
+    setRes('prep', 'Rendering on the hub…');
+    try { const n = await Voice.prepare((i, of) => setRes('prep', `Saving ${i} of ${of}…`)); setRes('prep', `${n} phrases saved on the phone.`, 'ok'); }
+    catch (e) { setRes('prep', explain(e), 'err'); }
+  },
+  'tts-sys': () => PL.DeskVoice ? PL.DeskVoice.openSettings().catch(() => {}) : toast('Works in the installed app'),
+  'piper-get': async el => {
+    const k = el.dataset.k; setRes('piper', 'Downloading the voice…');
+    const tick = setInterval(() => renderSheet(true), 1500);
+    try { await Voice.installPiper(k); cfg.voice.tts.piper = k; Store.save(); setRes('piper', 'Voice ready.', 'ok'); Voice.say('Piper voice ready.'); }
+    catch (e) { setRes('piper', explain(e), 'err'); }
+    clearInterval(tick);
+  },
+  'piper-use': el => { cfg.voice.tts.piper = el.dataset.k; Store.save(); PL.DeskVoice && PL.DeskVoice.preload({ name: el.dataset.k }).catch(() => {}); },
+  'piper-del': async el => { await PL.DeskVoice.remove({ name: el.dataset.k }).catch(() => {}); await Voice.refresh(); },
+  'ai-provider': el => { cfg.voice.ai.provider = el.dataset.k; Store.save(); },
+  'mem-del': el => { cfg.voice.memory.splice(+el.dataset.k, 1); Store.save(); },
+  'meet-min': el => { cfg.proactive.meetMin = +el.dataset.k; Store.save(); },
   'wake-phrase': el => { cfg.voice.phrase = el.dataset.k; Store.save(); return Wake.reload(); },
   'cal-pick': el => { cfg.calendar.calId = +el.dataset.k; Store.save(); },
   'clock-font': el => { cfg.prefs.clockFont = el.dataset.k; Store.save(); applyLook(); },
@@ -513,7 +591,7 @@ const A = {
   'sym-custom': async () => { const s = fv('_symS').toUpperCase(); if (!s) return; setRes('sym', 'Checking ' + s + '…'); try { const msg = await Markets.test(s); cfg.markets.symbols.push({ s, n: fv('_symN') || s }); Store.save(); setRes('sym', 'Added · ' + msg, 'ok'); Markets.load().then(renderAll); } catch (e) { setRes('sym', 'Could not find ' + s + '. ' + explain(e), 'err'); } },
   'sym-del': el => { cfg.markets.symbols.splice(+el.dataset.k, 1); Store.save(); }
 };
-const NO_RENDER = new Set(['ai-test', 'home', 'test', 'wx-search', 'wiz-find', 'mon-list', 'tv-pair', 'tv-pair-finish', 'discover', 'close', 'back', 'sheet', 'clock', 'today', 'voice', 'sym-custom', 'details', 'settings-sec']);
+const NO_RENDER = new Set(['ai-test', 'tts-hear', 'tts-prep', 'tts-sys', 'home', 'test', 'wx-search', 'wiz-find', 'mon-list', 'tv-pair', 'tv-pair-finish', 'discover', 'close', 'back', 'sheet', 'clock', 'today', 'voice', 'sym-custom', 'details', 'settings-sec']);
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]'); if (!el || el.disabled) return;
   const a = el.dataset.a;
@@ -546,6 +624,11 @@ document.addEventListener('change', e => {
     if (f === 'tv.ip') Hub.config({ tv_ip: cfg.tv.ip }).catch(() => {});
     if (f.startsWith('prefs.night')) applyNight();
     if (dev) reconnect(dev);
+  }
+  if (k && k.startsWith('set:')) {
+    const path = k.slice(4); setPath(path, t.value); Store.save();
+    if (path === 'voice.tts.kokoro') { Voice.say('This is ' + t.selectedOptions[0].text.split(' · ')[0] + '.'); }
+    if (path === 'voice.clap.action' || path.startsWith('proactive.')) renderSheet(true);
   }
   if (k === 'led-pal') Act.ledPal(+t.value);
   if (k === 'auto.sunset' || k === 'auto.bedtime') { setPath(k, t.value); Store.save(); }

@@ -40,6 +40,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(WizUdpPlugin.class);
         registerPlugin(DeskSystemPlugin.class);
+        registerPlugin(DeskVoicePlugin.class);
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
@@ -77,7 +78,7 @@ public class MainActivity extends BridgeActivity {
 `);
 
 // 2b. Local plugins: WiZ bulbs (UDP on the home network); phone calendar, alarms and timers.
-for (const f of ['WizUdpPlugin.java', 'DeskSystemPlugin.java']) {
+for (const f of ['WizUdpPlugin.java', 'DeskSystemPlugin.java', 'DeskVoicePlugin.java']) {
   fs.writeFileSync(path.join(pkgDir, f), fs.readFileSync(path.join(root, 'scripts/android', f), 'utf8').replace('__PACKAGE__', appId));
 }
 
@@ -115,3 +116,30 @@ android {
 `;
   fs.writeFileSync(gradlePath, g);
 }
+
+// 5. Jarvis's on-phone voice: sherpa-onnx (Piper voices) as a local library, plus the archive
+//    reader used to unpack a downloaded voice. Only the 64-bit ARM build is kept (the Mi 10 and
+//    every recent phone), which keeps the APK small.
+g = fs.readFileSync(gradlePath, 'utf8');
+const aar = path.join(root, 'android/app/libs/sherpa-onnx.aar');
+if (!fs.existsSync(aar)) {
+  fs.mkdirSync(path.dirname(aar), { recursive: true });
+  const r = await fetch('https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.2/sherpa-onnx-1.13.2.aar');
+  if (!r.ok) throw new Error('Could not download sherpa-onnx: ' + r.status);
+  fs.writeFileSync(aar, Buffer.from(await r.arrayBuffer()));
+}
+if (!g.includes('sherpa-onnx.aar')) {
+  g += `
+android {
+    defaultConfig { ndk { abiFilters 'arm64-v8a' } }
+    packagingOptions { jniLibs { useLegacyPackaging = true } }
+}
+dependencies {
+    implementation files('libs/sherpa-onnx.aar')
+    implementation 'org.apache.commons:commons-compress:1.27.1'
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.1.0'
+}
+`;
+  fs.writeFileSync(gradlePath, g);
+}
+console.log('Voice library added.');

@@ -298,7 +298,7 @@ class ConfigIn(BaseModel):
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "deskpanel": True, "host": lan_ip(), "port": PORT}
+    return {"ok": True, "deskpanel": True, "host": lan_ip(), "port": PORT, "voice": _tts["state"]}
 
 
 @app.get("/state")
@@ -463,6 +463,102 @@ async def discover():
 
     hyps = ok(hyp)
     return {"wled": ok(wled), "hyperion": hyps[:1], "wiz": ok(wiz_l), "cast": ok(casts), "monitors": ok(mons), "via": "PC hub"}
+
+
+
+# ---------------------------------------------------------------- Jarvis's voice (Kokoro, free and local)
+# Kokoro-82M (Apache-2.0) runs on this PC, which is much faster than the phone. The phone asks for a
+# sentence, gets the audio back and plays it. The model (about 120 MB) is downloaded once, the first
+# time the hub starts with kokoro-onnx installed. Replies are cached, so repeated phrases are instant.
+import base64, hashlib, io, wave
+
+TTS_DIR = HERE / "voice"
+TTS_CACHE = TTS_DIR / "cache"
+TTS_FILES = {
+    "kokoro-v1.0.int8.onnx": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx",
+    "voices-v1.0.bin": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+}
+_tts = {"engine": None, "state": "off", "error": "", "lock": threading.Lock()}
+
+
+def _tts_load():
+    try:
+        from kokoro_onnx import Kokoro  # noqa: F401
+    except Exception:
+        _tts.update(state="missing", error="kokoro-onnx is not installed. Run: python -m pip install -r requirements.txt")
+        return
+    try:
+        TTS_DIR.mkdir(exist_ok=True)
+        TTS_CACHE.mkdir(exist_ok=True)
+        for name, url in TTS_FILES.items():
+            f = TTS_DIR / name
+            if f.exists() and f.stat().st_size > 1_000_000:
+                continue
+            _tts.update(state="downloading", error="")
+            log.info("Downloading %s", name)
+            tmp = f.with_suffix(".part")
+            with httpx.stream("GET", url, follow_redirects=True, timeout=120) as r:
+                r.raise_for_status()
+                with open(tmp, "wb") as out:
+                    for chunk in r.iter_bytes(1 << 20):
+                        out.write(chunk)
+            tmp.replace(f)
+        _tts["state"] = "loading"
+        from kokoro_onnx import Kokoro
+        _tts["engine"] = Kokoro(str(TTS_DIR / "kokoro-v1.0.int8.onnx"), str(TTS_DIR / "voices-v1.0.bin"))
+        _tts.update(state="ready", error="")
+        log.info("Kokoro voice ready")
+    except Exception as e:
+        _tts.update(state="error", error=f"{type(e).__name__}: {e}")
+        log.warning("Kokoro failed: %s", e)
+
+
+def tts_render(text: str, voice: str, speed: float) -> bytes:
+    """Return WAV bytes, from the cache when possible."""
+    key = hashlib.sha1(f"{voice}|{speed:.2f}|{text}".encode()).hexdigest()
+    cached = TTS_CACHE / f"{key}.wav"
+    if cached.exists():
+        return cached.read_bytes()
+    k = _tts["engine"]
+    if k is None:
+        raise HTTPException(503, _tts["error"] or f"The voice is {_tts['state']}.")
+    lang = "en-gb" if voice.startswith("b") else "en-us"
+    with _tts["lock"]:
+        samples, sr = k.create(text, voice=voice, speed=speed, lang=lang)
+    import numpy as np
+    pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(pcm)
+    data = buf.getvalue()
+    if len(text) <= 160:                      # keep short, likely-repeated replies
+        cached.write_bytes(data)
+    return data
+
+
+class TtsIn(BaseModel):
+    text: str
+    voice: str = "bm_george"
+    speed: float = 1.0
+
+
+@app.get("/tts/status")
+async def tts_status():
+    k = _tts["engine"]
+    return {"state": _tts["state"], "error": _tts["error"], "voices": sorted(v for v in k.get_voices() if v[:2] in ("am", "af", "bm", "bf")) if k else []}
+
+
+@app.post("/tts")
+async def tts(body: TtsIn):
+    text = " ".join(body.text.split())[:1200]
+    if not text:
+        raise HTTPException(400, "Nothing to say.")
+    voice = body.voice if body.voice.replace("_", "").isalnum() else "bm_george"
+    data = await asyncio.to_thread(tts_render, text, voice, max(0.6, min(1.6, body.speed)))
+    return {"ok": True, "mime": "audio/wav", "audio": base64.b64encode(data).decode()}
+
+
+threading.Thread(target=_tts_load, daemon=True).start()
 
 
 # ---------------------------------------------------------------- Relay for testing in a browser
