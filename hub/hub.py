@@ -502,10 +502,15 @@ if WWW.exists():
 
 
 if __name__ == "__main__":
-    import uvicorn
+    import os, sys, uvicorn
+    # pythonw (the no-window launcher) has no console: give it somewhere to write.
+    if sys.stdout is None or sys.stderr is None:
+        _log = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hub.log"), "a", buffering=1)
+        sys.stdout = sys.stdout or _log
+        sys.stderr = sys.stderr or _log
 
     ip = lan_ip()
     print("\n  Desk panel hub is running.")
     print(f"  Hub address for the app:        {ip}")
     print(f"  Test the app in a browser:      http://{ip}:{PORT}\n")
-    uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning")
+    uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning", log_config=None)
