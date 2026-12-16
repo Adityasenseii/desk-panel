@@ -3,6 +3,7 @@ name: Build APK
 on:
   push:
     branches: [main, wip]
+    paths-ignore: ['tools/**', '.github/workflows/train-wakeword.yml', 'README.md']
   workflow_dispatch:
 
 permissions:
