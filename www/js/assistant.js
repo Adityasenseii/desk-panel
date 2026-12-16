@@ -390,7 +390,7 @@ async function quickReply(t, said) {
   if (/\b(brief me|briefing|good morning|morning update|daily brief|how('s| is) my day|what('s| does) my day look like)\b/.test(t)) return briefing();
   let m = t.match(/^(?:please )?remember (?:that )?(.+)$/);
   if (m && !Brain.configured()) { const f = cap(m[1]); cfg.voice.memory = [...cfg.voice.memory.filter(x => x !== f), f].slice(-40); Store.save(); return 'Noted.'; }
-  if (/^(stop|shut up|quiet|be quiet|that'?s all|never ?mind|nothing|cancel|thanks?|thank you)\b/.test(t)) return '';
+  if (/^(shut up|quiet|be quiet|that'?s all|never ?mind|nothing|cancel|no thanks|thanks?|thank you)( jarvis| you| very much| that| it)?$/.test(t)) return '';   // ends the conversation
   return null;
 }
 
@@ -575,17 +575,18 @@ const Wake = {
   },
   async start() {
     if (this.busy || this.active || !this.wanted()) return;
-    this.busy = true; this.err = ''; this.paused = false;
+    this.busy = true; this.err = ''; this.paused = false; this.pauseReq = false;
     try {
       if (!navigator.mediaDevices || !window.AudioWorkletNode) throw new Error('This screen cannot use the microphone.');
       if (PL.SpeechRecognition) { const p = await PL.SpeechRecognition.requestPermissions().catch(() => ({})); if (p.speechRecognition && p.speechRecognition !== 'granted') throw new Error('Microphone permission was not given.'); }
       if (cfg.voice.wake) await this.initWorker();
       await this.openMic();
+      if (this.pauseReq) { this.pauseReq = false; await this.closeMic(); this.paused = true; this.busy = false; return; }   // paused while starting
       this.active = true;
     } catch (e) { this.err = explain(e); await this.closeMic(); this.active = false; }
     this.busy = false; renderAll();
   },
-  async pause() { if (!this.active) { if (this.busy) this.paused = true; return; } this.active = false; this.paused = true; await this.closeMic(); },
+  async pause() { if (!this.active) { if (this.busy) this.pauseReq = true; return; } this.active = false; this.paused = true; await this.closeMic(); },
   async resume() { if (!this.paused || !this.wanted()) return; this.paused = false; await this.start(); },
   async stop() { this.paused = false; this.active = false; await this.closeMic(); renderAll(); },
   async reload() { const on = this.active || this.paused; await this.stop(); if (this.worker) this.worker.terminate(); this.worker = null; this.ready = false; this.model = ''; if (on || this.wanted()) await this.start(); },
