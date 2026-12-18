@@ -94,11 +94,15 @@ public class DeskVoicePlugin extends Plugin {
     private void died() {
         service = null;
         synchronized (waiting) { binding = false; waiting.clear(); }
-        if (!pending.isEmpty()) { crashes++; lastCrash = System.currentTimeMillis(); }
+        crashes++; lastCrash = System.currentTimeMillis();
         for (Integer k : new ArrayList<>(pending.keySet())) {
             PluginCall c = pending.remove(k);
             if (c != null) c.reject("The voice engine stopped unexpectedly.", "VOICE_CRASHED");
         }
+        /* Also told to the page directly: a crash while loading in the background has nothing waiting on it,
+           and the panel still needs to know not to keep trying. */
+        JSObject e = new JSObject(); e.put("crashes", crashes);
+        notifyListeners("crashed", e);
     }
 
     /* Runs `then` once the voice process is connected, starting it if needed. If it cannot start, or does not

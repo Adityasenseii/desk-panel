@@ -80,7 +80,7 @@ function sentences(t) {
 /* ---------- Speaking ---------- */
 const Voice = {
   speaking: false, audio: null, hub: '', hubErr: '', hubCheckedAt: 0, hubDownUntil: 0, voices: [], dl: '', dlPct: 0, last: '', clipCount: 0,
-  piperCrashes: [], piperOff: false, turn: 0,
+  piperCrashes: [], piperOff: false, crashEvents: false, turn: 0,
 
   statusAt: 0,
   /* Which Piper voices are installed. Read on demand too, so a reply in the first seconds after start uses Piper. */
@@ -113,7 +113,11 @@ const Voice = {
 
   /* The voice process stopped. Twice in ten minutes and Piper is set aside until the app restarts, so one bad
      voice file cannot make every reply fail. The reason is in Settings › About › Diagnostics. */
-  piperCrashed() {
+  /* One stop is reported twice: the reply that was waiting fails, and the process itself reports it. The
+     process is the reliable one (it also reports a stop with nothing waiting), so the failed reply only
+     counts when those reports are not coming. */
+  piperCrashed(fromProcess) {
+    if (!fromProcess && this.crashEvents) return;
     const now = Date.now();
     this.piperCrashes = [...this.piperCrashes.filter(t => now - t < 10 * 60e3), now];
     if (this.piperCrashes.length >= 2 && !this.piperOff) { this.piperOff = true; toast('The Piper voice stopped twice, so Jarvis is using another voice. Details in Settings › About.', 6000); }
@@ -244,6 +248,8 @@ const Voice = {
 
 setInterval(() => { if (cfg.voice.speak && cfg.hub.url) Voice.checkHub(true); }, 60000);
 setTimeout(() => Voice.refresh(), 1200);
+/* The voice process can also stop while loading in the background, with nothing waiting on it. */
+if (PL.DeskVoice) PL.DeskVoice.addListener('crashed', () => Voice.piperCrashed(true)).then(() => { Voice.crashEvents = true; }).catch(() => {});
 
 /* Older code calls speak(); keep it pointing here. */
 async function speak(text) { return Voice.say(text); }

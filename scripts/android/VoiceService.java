@@ -124,7 +124,7 @@ public class VoiceService extends Service {
         OfflineTtsConfig conf = new OfflineTtsConfig();
         conf.setModel(model);
         conf.setMaxNumSentences(1);
-        breadcrumb("loading voice " + d.getName());
+        breadcrumb("loading voice " + d.getName() + " (model " + (onnx.length() / 1048576) + " MB, tokens " + tokens.length() + " B, " + countFiles(data) + " pronunciation files)");
         piper = new OfflineTts(null, conf);
         piperDir = dir;
         breadcrumb("loaded voice " + d.getName());
@@ -186,6 +186,13 @@ public class VoiceService extends Service {
                 try { at.release(); } catch (Throwable ignored) {}
             }
         }
+    }
+
+    private int countFiles(File dir) {
+        File[] fs = dir.listFiles(); if (fs == null) return 0;
+        int n = 0;
+        for (File f : fs) n += f.isDirectory() ? countFiles(f) : 1;
+        return n;
     }
 
     private AudioTrack newTrack(int sr) {

@@ -187,4 +187,36 @@ dependencies {
 `;
   fs.writeFileSync(gradlePath, g);
 }
+
+/* The speech engine is native code that reads its settings out of the Java objects we hand it, looking each
+   one up by name. A release build renames every name it believes is unused, so by the time the engine asked
+   for "noiseScale" or "dataDir" there was nothing by that name left and it stopped the process the moment a
+   voice loaded. (Debug builds rename nothing, which is why this only ever happened in the installed app.)
+   These rules keep the engine's own names exactly as they are. */
+const keepRules = `
+# Keep the speech engine's names: its native code looks them up as text (JNI GetFieldID / GetMethodID).
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keepclassmembers class com.k2fsa.sherpa.onnx.** { *; }
+-keepnames class com.k2fsa.sherpa.onnx.** { *; }
+# The audio callback is handed to the engine as a Kotlin function object and called by the name "invoke".
+-keep class kotlin.jvm.functions.** { *; }
+-keepclassmembers class * implements kotlin.jvm.functions.Function1 { public *** invoke(***); }
+`;
+const rulesPath = path.join(root, 'android/app/proguard-rules.pro');
+const existingRules = fs.existsSync(rulesPath) ? fs.readFileSync(rulesPath, 'utf8') : '';
+if (!existingRules.includes('com.k2fsa.sherpa.onnx')) fs.writeFileSync(rulesPath, existingRules + keepRules);
+g = fs.readFileSync(gradlePath, 'utf8');
+if (!g.includes('deskpanel-proguard')) {                 // make sure the release build actually reads them
+  g += `
+// deskpanel-proguard
+android {
+    buildTypes {
+        release {
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+`;
+  fs.writeFileSync(gradlePath, g);
+}
 console.log('Voice library added.');
