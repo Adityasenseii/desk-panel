@@ -78,8 +78,13 @@ body.no-today #pToday{display:none}
 
 #homeR{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0}
 .tiles{flex:1;min-height:0;display:grid;gap:12px}
-.tile{container-type:size;position:relative;overflow:hidden;border-radius:22px;background:var(--s1);padding:15px 16px 15px 18px;display:flex;flex-direction:column;justify-content:space-between;
-  min-width:0;min-height:0;touch-action:pan-y;cursor:pointer;transition:transform .25s var(--ease)}
+/* A tile has to read as a surface against pure black, and off has to read as off at a glance:
+   lifted background + hairline edge when on, recessed and edge-only when off. No glow. */
+.tile{container-type:size;position:relative;overflow:hidden;border-radius:22px;background:var(--s2);padding:15px 16px 15px 18px;display:flex;flex-direction:column;justify-content:space-between;
+  min-width:0;min-height:0;touch-action:pan-y;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);
+  transition:transform .25s var(--ease),background .25s var(--ease),box-shadow .25s var(--ease)}
+.tile.on{background:var(--s3);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+.tile:not(.on){background:#0c0c0d;box-shadow:inset 0 0 0 1px rgba(255,255,255,.05)}
 .tile:active{transform:scale(.985)}
 .tile.dragging{transform:none}
 .tile .fill{position:absolute;inset:0 auto 0 0;width:var(--lv,0);background:color-mix(in srgb,var(--acc) 15%,transparent);pointer-events:none;transition:width .35s var(--ease)}
@@ -88,7 +93,7 @@ body.lvl-line .tile .fill{inset:auto auto 0 0;height:3px;background:var(--acc)}
 .tile:not(.on) .fill{width:0!important}
 .th{position:relative;display:flex;align-items:center;gap:8px;min-width:0}
 .th .sp{flex:1}
-.tn{font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tn{font-size:17px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .tile:not(.on) .tn{color:var(--ink2)}
 .cdot{width:8px;height:8px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15)}
 .pwr{position:relative;width:44px;height:44px;margin:-10px -10px -10px 0;display:grid;place-items:center;flex:none;border-radius:50%}
@@ -101,13 +106,14 @@ body.lvl-line .tile .fill{inset:auto auto 0 0;height:3px;background:var(--acc)}
 .tv{font-size:clamp(22px,min(30cqh,30cqw),52px);font-weight:300;letter-spacing:-.035em;line-height:1;white-space:nowrap}
 .tv .u{font-size:.4em;font-weight:400;color:var(--ink3);margin-left:3px;letter-spacing:0}
 .tile:not(.on) .tv{color:var(--ink4)}
-.ts{font-size:12.5px;color:var(--ink3);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ts{font-size:13.5px;color:var(--ink2);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile:not(.on) .ts{color:var(--ink3)}
 .tv .nc{font-size:16px;font-weight:400;letter-spacing:0;color:var(--ink2)}
 .ts{max-width:100%}
 /* Short tiles (small screens, split views): drop the status line, then tighten spacing. */
 @container (max-height:80px){.tile .ts{display:none}}
-@container (max-height:62px){.tile .tn{font-size:12.5px}}
-.tile.setup{background:transparent;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+@container (max-height:62px){.tile .tn{font-size:15px}}
+.tile.setup{background:transparent;box-shadow:inset 0 0 0 1px rgba(255,255,255,.10)}
 .tile.empty{display:grid;place-items:center}
 .modes{display:flex;gap:4px;padding:4px;border-radius:18px;background:var(--s1);flex:none}
 .modes button{flex:1;min-width:0;height:40px;border-radius:14px;font-size:13.5px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .3s,color .3s}

@@ -78,7 +78,9 @@ function renderHome() {
     line = `<button class="nx${soon ? ' soon' : ''}" data-a="today">${soon ? '<span class="dot acc"></span>' : ''}<span class="ttl">${esc(e.title || 'Busy')}</span><span class="dim">${when}</span></button>`;
   } else if (cfg.home.next && hasCal()) line = `<div class="nx"><span class="dim">Nothing else today</span></div>`;
   const wx = cfg.home.weather && L.wx ? `<span class="dim"> · </span>${L.wx.t}°` : '';
-  const voice = cfg.voice.wake && Wake.active ? `<span class="dot acc"></span>Say “${WAKE_PHRASE()}”` : cfg.voice.wake && Wake.err ? '<span class="dot warn"></span>Voice off · tap' : 'Voice';
+  /* When the wake word is listening, the dot alone says so: the standing "Say ..." line is noise on a panel
+     that is looked at all day. Errors still say what is wrong, because those need action. */
+  const voice = cfg.voice.wake && Wake.active ? '<span class="dot acc"></span>Voice' : cfg.voice.wake && Wake.err ? '<span class="dot warn"></span>Voice off · tap' : 'Voice';
   $('#homeL').innerHTML = `
     <div class="clockwrap" data-a="clock"><div class="big-t num">${t.hm}${t.ap ? `<small>${t.ap}</small>` : ''}</div></div>
     <div class="big-d">${dateLine(d)}${wx}</div>
