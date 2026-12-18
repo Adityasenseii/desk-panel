@@ -55,6 +55,10 @@ public class DeskVoicePlugin extends Plugin {
     private String piperName = "";
     private volatile AudioTrack track;
     private volatile int generation = 0;      // bumped by stop(); a running utterance checks it
+    /* The synth thread owns the AudioTrack and is the only thread that may release it. Another thread
+       calling release() while the synth thread is inside write() crashes the app in native code, so
+       stopAudio() only pauses and flushes, under this lock, and never releases. */
+    private final Object audioLock = new Object();
     private volatile String downloading = "";
     private volatile int downloadPct = 0;
 
@@ -184,33 +188,49 @@ public class DeskVoicePlugin extends Plugin {
         if ("system".equals(engine)) { speakSystem(call, text, call.getString("voice", null), call.getString("ttsEngine", null), rate, my); return; }
         final String name = call.getString("voice", "");
         synth.execute(() -> {
+            AudioTrack at = null;
             try {
                 OfflineTts t = loadPiper(name);
                 if (my != generation) { call.resolve(); return; }
                 final int sr = t.sampleRate();
-                AudioTrack at = newTrack(sr);
-                track = at;
-                at.play();
+                at = newTrack(sr);
+                final AudioTrack self = at;
+                synchronized (audioLock) { track = self; }
+                self.play();
                 final long[] written = {0};
                 t.generateWithCallback(text, 0, rate, new Function1<float[], Integer>() {
                     @Override public Integer invoke(float[] s) {
                         if (my != generation) return 0;
-                        at.write(s, 0, s.length, AudioTrack.WRITE_BLOCKING);
-                        written[0] += s.length;
+                        /* Non-blocking, so a stop that flushes the buffer can never leave this thread
+                           parked inside write() holding a track the user is waiting to silence. */
+                        int off = 0;
+                        while (off < s.length && my == generation) {
+                            int n = self.write(s, off, s.length - off, AudioTrack.WRITE_NON_BLOCKING);
+                            if (n < 0) return 0;
+                            if (n == 0) { try { Thread.sleep(8); } catch (InterruptedException ie) { return 0; } }
+                            off += n;
+                        }
+                        written[0] += off;
                         return my == generation ? 1 : 0;
                     }
                 });
-                // wait for the buffer to finish playing
-                while (my == generation) {
+                while (my == generation) {                       // let the buffer drain before releasing
                     int pos;
-                    try { pos = at.getPlaybackHeadPosition(); } catch (Exception e) { break; }
+                    try { pos = self.getPlaybackHeadPosition(); } catch (Exception e) { break; }
                     if (pos >= written[0]) break;
                     Thread.sleep(40);
                 }
-                if (track == at) stopAudio();
                 JSObject r = new JSObject(); r.put("interrupted", my != generation); call.resolve(r);
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 call.reject(String.valueOf(e.getMessage()));
+            } finally {
+                if (at != null) {                                 // only this thread ever releases the track
+                    synchronized (audioLock) { if (track == at) track = null; }
+                    try { at.pause(); } catch (Throwable ignored) {}
+                    try { at.flush(); } catch (Throwable ignored) {}
+                    try { at.stop(); } catch (Throwable ignored) {}
+                    try { at.release(); } catch (Throwable ignored) {}
+                }
             }
         });
     }
@@ -225,9 +245,15 @@ public class DeskVoicePlugin extends Plugin {
             .build();
     }
 
+    /* Silences the current utterance without releasing: the synth thread that made the track frees it.
+       pause() then flush() unblocks a writer waiting on a full buffer. */
     private void stopAudio() {
-        AudioTrack at = track; track = null;
-        if (at != null) { try { at.pause(); at.flush(); at.stop(); } catch (Exception ignored) {} try { at.release(); } catch (Exception ignored) {} }
+        synchronized (audioLock) {
+            AudioTrack at = track;
+            if (at == null) return;
+            try { at.pause(); } catch (Throwable ignored) {}
+            try { at.flush(); } catch (Throwable ignored) {}
+        }
     }
 
     @PluginMethod

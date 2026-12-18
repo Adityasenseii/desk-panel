@@ -31,7 +31,20 @@ const PANEL_TYPES = { led: 'LED strip', bulb: 'Bulb', monitor: 'Monitor', proj: 
 const INFO_WIDGETS = { agenda: 'Calendar', tasks: 'Tasks', news: 'Headlines', markets: 'Markets', weather: 'Weather' };
 /* clock fonts: [label, css family, weight] */
 const WAKE_PHRASE = () => cfg.voice.phrase === 'hey' ? 'Hey Jarvis' : 'Jarvis';
-const CLOCK_FONTS = { tall: ['Tall', "'Oswald', sans-serif", 220], slim: ['Slim', "'Manrope', sans-serif", 200], fine: ['Fine', "'Big Shoulders', sans-serif", 160], classic: ['Classic', "'Fraunces', serif", 260] };
+/* Weights of the four bundled families, plus the faces Android already has: more choice, no extra download. */
+const CLOCK_FONTS = {
+  tall: ['Tall', "'Oswald', sans-serif", 220],
+  condensed: ['Condensed', "'Oswald', sans-serif", 500],
+  slim: ['Slim', "'Manrope', sans-serif", 200],
+  round: ['Round', "'Manrope', sans-serif", 500],
+  heavy: ['Heavy', "'Manrope', sans-serif", 800],
+  fine: ['Fine', "'Big Shoulders', sans-serif", 160],
+  poster: ['Poster', "'Big Shoulders', sans-serif", 700],
+  classic: ['Classic', "'Fraunces', serif", 260],
+  editorial: ['Editorial', "'Fraunces', serif", 600],
+  mono: ['Mono', 'ui-monospace, monospace', 400],
+  system: ['System', 'system-ui, sans-serif', 300]
+};
 
 const defMode = (name, o) => ({ id: uid(), name, led: { act: 'keep', color: '#ffd2a0', fx: 'Aurora', bri: 50 }, bulb: { act: 'keep', k: 2700, color: '#ff9a4d', scene: 6, bri: 50 }, monitor: { act: 'keep', bri: 60 }, proj: { act: 'keep', vol: 30 }, timer: false, ...o });
 function defaultModes() {
@@ -71,7 +84,8 @@ const DEFAULT_CFG = () => ({
     /* auto = Kokoro on the PC hub when it is on, else Piper on the phone, else the phone's own voice */
     tts: { engine: 'auto', kokoro: 'bm_george', piper: 'vits-piper-en_GB-alan-medium', system: '', speed: 1.0 },
     /* brain: gemini (free key) or openai = any OpenAI-compatible server (Ollama, LM Studio, Groq, Hermes…) */
-    ai: { provider: 'gemini', key: '', model: 'gemini-flash-latest', url: '', okey: '', omodel: '' },
+    ai: { provider: 'gemini', key: '', model: 'gemini-flash-lite-latest', url: '', okey: '', omodel: '' },
+    chat: [],
     clap: { on: false, action: 'listen' },
     memory: []
   },

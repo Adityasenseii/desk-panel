@@ -197,6 +197,8 @@ const isoLocal = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDa
 const fromIso = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/); return m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) : null; };
 const S = (type, description, extra) => ({ type, description, ...extra });
 
+const CHAT_KEEP = 120;     // turns kept on the phone
+const CHAT_SEND = 24;      // turns sent to the model each time
 const TOOLS = [
   { name: 'run_mode', description: 'Run one of the saved modes, which sets several devices at once.', parameters: { type: 'object', properties: { name: S('string', 'Mode name') }, required: ['name'] } },
   { name: 'control_lights', description: 'Control the LED strip behind the monitor, the WiZ bulb, or both.', parameters: { type: 'object', properties: {
@@ -285,7 +287,7 @@ async function runTool(name, a = {}) {
 }
 
 const Brain = {
-  history: [], at: 0, pending: null,
+  at: 0, pending: null, noThinkCfg: false,
   configured() { const a = cfg.voice.ai; return a.provider === 'openai' ? !!a.url : !!a.key; },
   label() { return cfg.voice.ai.provider === 'openai' ? 'your AI server' : 'Gemini'; },
   system() {
@@ -305,8 +307,17 @@ Upcoming events: ${L.cal.events.filter(e => e.start > now).slice(0, 8).map(e => 
 Open tasks: ${cfg.tasks.filter(x => !x.done).slice(0, 10).map(x => x.text).join('; ') || 'none'}.
 ${cfg.voice.memory.length ? 'Things the user asked you to remember: ' + cfg.voice.memory.join(' | ') : ''}`;
   },
-  remember(role, text) { this.history.push({ role, text }); this.history = this.history.slice(-10); this.at = Date.now(); },
-  recent() { if (Date.now() - this.at > 4 * 60e3) this.history = []; return this.history; },
+  /* The conversation is kept on the phone and survives a restart, so Jarvis picks up where you left off.
+     A rolling window goes to the model: enough to follow a thread, small enough to stay fast and cheap. */
+  remember(role, text) {
+    const log = cfg.voice.chat || (cfg.voice.chat = []);
+    log.push({ role, text: String(text || '').slice(0, 500) });
+    if (log.length > CHAT_KEEP) cfg.voice.chat = log.slice(-CHAT_KEEP);
+    this.at = Date.now();
+    Store.save();
+  },
+  recent() { return (cfg.voice.chat || []).slice(-CHAT_SEND); },
+  forget() { cfg.voice.chat = []; Store.save(); },
 
   async ask(said) {
     const out = cfg.voice.ai.provider === 'openai' ? await this.openai(said) : await this.gemini(said);
@@ -316,13 +327,23 @@ ${cfg.voice.memory.length ? 'Things the user asked you to remember: ' + cfg.voic
   },
 
   async gemini(said) {
-    const a = cfg.voice.ai, model = a.model || 'gemini-flash-latest';
+    const a = cfg.voice.ai, model = a.model || 'gemini-flash-lite-latest';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(a.key)}`;
     const contents = this.recent().map(h => ({ role: h.role === 'user' ? 'user' : 'model', parts: [{ text: h.text }] }));
     contents.push({ role: 'user', parts: [{ text: said }] });
     const tools = [{ functionDeclarations: TOOLS }];
+    /* Spoken replies are short, and a thinking pass costs seconds of silence before Jarvis answers,
+       so thinking is off. Models that do not know the field reject the call: then ask again without it. */
+    const gen = { temperature: 0.4, maxOutputTokens: 220 };
+    const send = body => http(url, { method: 'POST', timeout: 12000, body });
+    const ask = async () => {
+      const base = { systemInstruction: { parts: [{ text: this.system() }] }, contents, tools };
+      if (this.noThinkCfg) return send({ ...base, generationConfig: gen });
+      try { return await send({ ...base, generationConfig: { ...gen, thinkingConfig: { thinkingBudget: 0 } } }); }
+      catch (e) { if (!/thinking|400|invalid/i.test(String(e && e.message))) throw e; this.noThinkCfg = true; return send({ ...base, generationConfig: gen }); }
+    };
     for (let round = 0; round < 5; round++) {
-      const j = await http(url, { method: 'POST', timeout: 20000, body: { systemInstruction: { parts: [{ text: this.system() }] }, contents, tools, generationConfig: { temperature: 0.4, maxOutputTokens: 600 } } });
+      const j = await ask();
       const c = j && j.candidates && j.candidates[0], parts = (c && c.content && c.content.parts) || [];
       const calls = parts.filter(p => p.functionCall);
       if (!calls.length) return parts.map(p => p.text || '').join('').trim() || 'Done.';

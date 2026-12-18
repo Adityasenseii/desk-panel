@@ -260,7 +260,7 @@ const SEC = {
              ${field('voice.ai.omodel', 'Model', A.omodel, 'qwen3:8b')}
              ${field('voice.ai.okey', 'API key (if it needs one)', A.okey, '', 'password')}`
           : `${field('voice.ai.key', 'Gemini API key', A.key, 'Paste your key', 'password', 'Free at aistudio.google.com › Get API key.')}
-             ${field('voice.ai.model', 'Model', A.model, 'gemini-flash-latest')}`}
+             ${field('voice.ai.model', 'Model', A.model, 'gemini-flash-lite-latest', 'text', 'Flash Lite answers fastest. Thinking is turned off so Jarvis replies straight away.')}`}
         <div class="btnrow"><button class="btn" data-a="ai-test">Test</button></div>${resDiv('ai')}
         ${field('voice.name', 'What should Jarvis call you?', V.name, 'Your first name')}
         <div class="lab">Remembered</div>
@@ -509,7 +509,9 @@ const A = {
   },
   'clap-tog': () => { cfg.voice.clap.on = !cfg.voice.clap.on; Store.save(); return Wake.reload(); },
   'tts-engine': el => { cfg.voice.tts.engine = el.dataset.k; Store.save(); },
-  'tts-hear': () => Voice.say(`${new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 17 ? 'Good afternoon' : 'Good evening'}${cfg.voice.name ? ', ' + cfg.voice.name : ''}. All systems are ready. Movie mode is one word away.`),
+  'tts-hear': () => { const h = new Date().getHours();
+    Voice.say(`${h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'}${cfg.voice.name ? ', ' + cfg.voice.name : ''}. All systems are ready. Movie mode is one word away.`)
+      .catch(e => setRes('tts', explain(e), 'err')); },
   'tts-prep': async () => {
     setRes('prep', 'Rendering on the hub…');
     try { const n = await Voice.prepare((i, of) => setRes('prep', `Saving ${i} of ${of}…`)); setRes('prep', `${n} phrases saved on the phone.`, 'ok'); }

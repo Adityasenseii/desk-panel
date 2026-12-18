@@ -79,6 +79,7 @@ const Voice = {
     const text = this.clean(raw);
     if (!cfg.voice.speak || !text) return { interrupted: false };
     this.stopNow();
+    await sleepMs(40);                               // let the native side finish silencing before a new utterance starts
     const my = ++this.turn;
     this.speaking = true; this.last = text;
     const e = cfg.voice.tts.engine;
