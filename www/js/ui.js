@@ -337,11 +337,15 @@ function showClock() {
 function openHome() { document.body.classList.remove('clock'); clearInterval(driftT); goHome(false); renderAll(); wake(); refresh(false); }
 function wake(ms) {
   clearTimeout(idleT);
+  healthRetryNow();
   if (isClock()) return;
   const t = typeof ms === 'number' ? ms : cfg.prefs.idle * 1000;
   if (t > 0) idleT = setTimeout(() => { if (!drag && !document.activeElement?.matches('input, select') && !$('#voice').classList.contains('open')) showClock(); else wake(); }, t);
 }
 document.addEventListener('pointerdown', () => wake(), true);
+/* Wi-Fi came back, or the panel was brought to the front: drop the backoff and poll now. */
+addEventListener('online', healthRetryNow);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) healthRetryNow(); });
 (() => {
   const c = $('#clockscr'); let t = null, h = false;
   c.addEventListener('pointerdown', () => { h = false; t = setTimeout(() => { h = true; openHome(); openSheet('settings'); }, 800); });

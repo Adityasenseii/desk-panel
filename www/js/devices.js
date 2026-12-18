@@ -145,12 +145,23 @@ const Hub = {
 const Wiz = {
   configured: () => cfg.demo || !!cfg.bulb.ip,
   direct: () => !!PL.WizUdp,
+  /* Newer WiZ firmware ("env":"pro") refuses unsigned writes with -32602 Invalid params.
+     Signed form: sigTs inside params, plus top-level env/hmac = base64 HMAC-SHA256 of the
+     compact params JSON, keyed with the hex-decoded signing key. Reads stay unsigned. */
+  async sign(method, params) {
+    const key = (cfg.bulb.key || '').trim();
+    if (!key || !method.startsWith('set') || !globalThis.crypto?.subtle) return { method, params };
+    const p = { ...params, sigTs: Math.floor(Date.now() / 1000) };
+    const raw = Uint8Array.from(key.match(/../g).map(h => parseInt(h, 16)));
+    const k = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const sig = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(JSON.stringify(p)));
+    return { method, params: p, env: 'pro', hmac: btoa(String.fromCharCode(...new Uint8Array(sig))) };
+  },
   async rpc(method, params = {}, ip = cfg.bulb.ip, timeout = 1500) {
-    const message = JSON.stringify({ method, params });
     for (let attempt = 0; attempt < 2; attempt++) {         // UDP can drop a packet, so try twice
       try {
-        if (PL.WizUdp) { const r = await PL.WizUdp.send({ ip, message, timeout }); return JSON.parse(r.response); }
-        if (cfg.hub.url) return await http(Hub.base() + '/wiz', { method: 'POST', body: { ip, method, params }, timeout: timeout + 2500 });
+        if (PL.WizUdp) { const message = JSON.stringify(await this.sign(method, params)); const r = await PL.WizUdp.send({ ip, message, timeout }); return JSON.parse(r.response); }
+        if (cfg.hub.url) return await http(Hub.base() + '/wiz', { method: 'POST', body: { ip, method, params, key: (cfg.bulb.key || '').trim() }, timeout: timeout + 2500 });
         throw new NetError('Install the app, or run the PC hub, to control the bulb.', 'none');
       } catch (e) { if (attempt || e.kind === 'none') throw e; await sleepMs(150); }
     }

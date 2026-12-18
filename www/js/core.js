@@ -50,7 +50,7 @@ const DEFAULT_CFG = () => ({
   wled: { host: '' },
   hyperion: { host: '', port: 8090, token: '', instance: 0 },
   hub: { url: '' },
-  bulb: { ip: '' },
+  bulb: { ip: '', key: '' },
   monitor: { index: 0 },
   tv: { ip: '', name: '' },
   calendar: { ics: '', device: false, calId: -1 },
@@ -185,4 +185,7 @@ function healthOk(k) { Health[k] = { state: 'ok', msg: '', fails: 0, at: Date.no
 function healthFail(k, e) { const h = Health[k] || { fails: 0 }; Health[k] = { state: 'err', msg: explain(e), fails: (h.fails || 0) + 1, at: Date.now() }; }
 const healthState = k => (Health[k] && Health[k].state) || 'unknown';
 /* After repeated failures, poll less often so a device that is off does not slow the app down. */
-const pollDue = (k, base) => { const h = Health[k]; if (!h || h.state === 'ok') return true; const wait = Math.min(60000, base * Math.pow(2, Math.min(h.fails, 4))); return Date.now() - h.at > wait; };
+const pollDue = (k, base) => { const h = Health[k]; if (!h || h.state === 'ok') return true; const wait = Math.min(20000, base * Math.pow(2, Math.min(h.fails, 4))); return Date.now() - h.at > wait; };
+/* A sleeping phone radio or a laptop that briefly dropped off Wi-Fi leaves everything backed off.
+   Touching the panel, or coming back to it, means someone is looking: retry at once. */
+function healthRetryNow() { for (const k in Health) if (Health[k].state === 'err') Health[k].fails = 0, Health[k].at = 0; }

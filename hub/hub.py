@@ -10,6 +10,9 @@
 Start:  python hub.py      (listens on port 8765)
 """
 import asyncio
+import base64
+import hashlib
+import hmac as hmaclib
 import ipaddress
 import json
 import logging
@@ -132,8 +135,22 @@ def monitor_list():
 
 
 # ---------------------------------------------------------------- WiZ bulbs (local UDP, port 38899)
-def wiz_send(ip: str, method: str, params: dict, timeout=1.5):
-    msg = json.dumps({"method": method, "params": params}).encode()
+def wiz_sign(method: str, params: dict, key: str) -> bytes:
+    """Newer WiZ firmware ("env":"pro") refuses unsigned writes with -32602 Invalid params.
+    Signed form: sigTs inside params, plus top-level env/hmac = base64 HMAC-SHA256 of the
+    compact params JSON, keyed with the hex-decoded udp_signing_key. Reads stay unsigned."""
+    if not key or not method.startswith("set"):
+        return json.dumps({"method": method, "params": params}, separators=(",", ":")).encode()
+    p = dict(params)
+    p["sigTs"] = int(time.time())
+    body = json.dumps(p, separators=(",", ":"))
+    mac = hmaclib.new(bytes.fromhex(key.strip()), body.encode(), hashlib.sha256).digest()
+    payload = {"method": method, "params": p, "env": "pro", "hmac": base64.b64encode(mac).decode()}
+    return json.dumps(payload, separators=(",", ":")).encode()
+
+
+def wiz_send(ip: str, method: str, params: dict, timeout=1.5, key: str = ""):
+    msg = wiz_sign(method, params, key)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.settimeout(timeout)
         for attempt in range(2):
@@ -346,7 +363,7 @@ async def monitors():
 @app.post("/wiz")
 async def wiz(body: dict):
     try:
-        return await asyncio.to_thread(wiz_send, body["ip"], body.get("method", "getPilot"), body.get("params", {}))
+        return await asyncio.to_thread(wiz_send, body["ip"], body.get("method", "getPilot"), body.get("params", {}), 1.5, body.get("key", ""))
     except KeyError:
         raise HTTPException(400, "Missing bulb IP")
     except Exception as e:

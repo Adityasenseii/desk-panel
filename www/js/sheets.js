@@ -350,6 +350,7 @@ function devSetup(k) {
       <p class="note">The app turns Hyperion’s LED output on for screen sync and off when you pick a colour or effect.</p></div>`];
   if (k === 'bulb') return ['Bulb · Philips WiZ', `<div class="group">
       ${field('bulb.ip', 'Bulb IP address', cfg.bulb.ip, '192.168.1.60')}
+      ${field('bulb.key', 'Signing key (newer firmware)', cfg.bulb.key, 'leave empty if not needed', 'text', 'Newer WiZ bulbs refuse on/off and brightness unless each command is signed. In the WiZ app, open the local integration export for your home and copy the udp_signing_key.')}
       ${testBtn('<button class="btn" data-a="wiz-find">Find bulbs</button>')}${foundList(f.wiz, 'use-wiz', x => 'WiZ bulb' + (x.mac ? ' · ' + x.mac.slice(-6) : ''))}
       <p class="note">Set the bulb up once in the WiZ app so it joins your Wi-Fi. In the WiZ app turn on Settings › Security › Allow local communication, otherwise the bulb ignores local control. After that, colour, white, brightness and scenes work here without the WiZ app${PL.WizUdp ? ', directly from the phone' : ', through the PC hub in a browser and directly in the installed app'}.</p></div>`];
   if (k === 'monitor') {
@@ -620,7 +621,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target, f = t.dataset.f, k = t.dataset.in;
   if (f && !f.startsWith('_')) {
-    const dev = { 'wled.host': 'wled', 'hyperion.host': 'hyp', 'hyperion.port': 'hyp', 'hyperion.token': 'hyp', 'bulb.ip': 'bulb', 'hub.url': 'hub', 'tv.ip': 'tv', 'calendar.ics': 'cal' }[f];
+    const dev = { 'wled.host': 'wled', 'hyperion.host': 'hyp', 'hyperion.port': 'hyp', 'hyperion.token': 'hyp', 'bulb.ip': 'bulb', 'bulb.key': 'bulb', 'hub.url': 'hub', 'tv.ip': 'tv', 'calendar.ics': 'cal' }[f];
     if (f === 'tv.ip') Hub.config({ tv_ip: cfg.tv.ip }).catch(() => {});
     if (f.startsWith('prefs.night')) applyNight();
     if (dev) reconnect(dev);
