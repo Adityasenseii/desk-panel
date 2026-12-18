@@ -58,7 +58,7 @@ function defaultModes() {
   ];
 }
 const DEFAULT_CFG = () => ({
-  v: 4,
+  v: 5,
   demo: false,
   wled: { host: '' },
   hyperion: { host: '', port: 8090, token: '', instance: 0 },
@@ -76,6 +76,8 @@ const DEFAULT_CFG = () => ({
     { name: 'Technology', url: 'https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-IN&gl=IN&ceid=IN:en' }
   ] },
   markets: { symbols: [{ s: '^NSEI', n: 'Nifty 50' }, { s: '^BSESN', n: 'Sensex' }, { s: 'USDINR=X', n: 'USD / INR' }, { s: 'BTC-INR', n: 'Bitcoin' }] },
+  /* holdings: [{ s: 'TCS.NS', n: 'TCS', qty: 10, avg: 3400 }] — prices come from the same source as Markets */
+  portfolio: { holdings: [] },
   home: { panels: ['led', 'bulb', 'monitor', 'proj'], modes: ['focus', 'evening', 'off'], next: true, weather: true, today: true },
   info: { widgets: ['agenda', 'tasks', 'news', 'markets', 'weather'] },
   modes: defaultModes(),
@@ -83,11 +85,12 @@ const DEFAULT_CFG = () => ({
     wake: false, phrase: 'jarvis', sens: 0.55, speak: true, name: '', followUp: true, bargeIn: true,
     /* auto = Kokoro on the PC hub when it is on, else Piper on the phone, else the phone's own voice */
     tts: { engine: 'auto', kokoro: 'bm_george', piper: 'vits-piper-en_GB-alan-medium', system: '', speed: 1.0 },
-    /* brain: gemini (free key) or openai = any OpenAI-compatible server (Ollama, LM Studio, Groq, Hermes…) */
-    ai: { provider: 'gemini', key: '', model: 'gemini-flash-lite-latest', url: '', okey: '', omodel: '' },
-    chat: [],
-    clap: { on: false, action: 'listen' },
-    memory: []
+    /* brain: gemini (free key), openai (OpenAI's API), or custom = any OpenAI-compatible server
+       (Ollama or LM Studio on the laptop, Groq, OpenRouter…). key/model are Gemini's, oaKey/oaModel OpenAI's,
+       url/okey/omodel the custom server's. */
+    ai: { provider: 'gemini', key: '', model: 'gemini-flash-lite-latest', oaKey: '', oaModel: 'gpt-5.4-mini', url: '', okey: '', omodel: '',
+      persona: 'jarvis', research: true, learn: true, habits: true, suggest: false },
+    clap: { on: false, action: 'listen' }
   },
   proactive: { brief: true, briefFrom: '06:00', briefTo: '12:00', meetSpeak: true, meetMin: 5, suggest: true, suggestAt: '21:00', suggestMode: 'movie' },
   auto: { sunset: '', bedtime: '', meeting: true },
@@ -131,20 +134,77 @@ const Store = {
         saved.v = 3;
       }
       if (saved.v < 4) saved.v = 4;                // v4: voice engines, brain, clap, proactive (new keys come from the defaults)
+      if (saved.v < 5) {                            // v5: "openai" used to mean any compatible server; the conversation and memory move to Mem
+        const ai = saved.voice && saved.voice.ai;
+        if (ai && ai.provider === 'openai') ai.provider = 'custom';
+        if (ai && /^gemini-flash-latest$/.test(ai.model || '')) ai.model = 'gemini-flash-lite-latest';
+        if (saved.voice) { this.carry = { chat: saved.voice.chat || [], memory: saved.voice.memory || [] }; delete saved.voice.chat; delete saved.voice.memory; }
+        saved.v = 5;
+      }
       cfg = deepMerge(DEFAULT_CFG(), saved);
       return true;
     } catch (e) { return false; }
   },
   _t: null,
   save() {                                          // debounced, so sliders and typing do not hammer storage
-    clearTimeout(this._t);
-    this._t = setTimeout(async () => {
-      cfg._at = Date.now();
-      const raw = JSON.stringify(cfg);
-      try { localStorage.setItem('deskpanel.cfg', raw); } catch (e) {}
-      if (PL.Preferences && this.ready) { try { await PL.Preferences.set({ key: 'cfg', value: raw }); } catch (e) {} }
-    }, 250);
+    clearTimeout(this._t); this._dirty = true;
+    this._t = setTimeout(() => this.flush(), 250);
+  },
+  async flush() {
+    if (!this._dirty) return;
+    clearTimeout(this._t); this._dirty = false;
+    cfg._at = Date.now();
+    const raw = JSON.stringify(cfg);
+    try { localStorage.setItem('deskpanel.cfg', raw); } catch (e) {}
+    if (PL.Preferences && this.ready) { try { await PL.Preferences.set({ key: 'cfg', value: raw }); } catch (e) {} }
   }
+};
+
+/* ---------- Memory store ----------
+   What grows over time (the conversation, what Jarvis knows about you, the activity log behind habits) lives
+   apart from settings, so a slider move never rewrites it. Kept in IndexedDB with a copy in localStorage;
+   the newer copy wins, as with settings. */
+const MEM_DEFAULT = () => ({ chat: [], facts: [], people: [], profile: '', log: [], learnedAt: 0, _at: 0 });
+const Mem = {
+  data: MEM_DEFAULT(), ready: false, _t: null, db: null,
+  idb() {
+    if (this.db) return Promise.resolve(this.db);
+    return new Promise(res => {
+      try { const r = indexedDB.open('deskpanel-mem', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { this.db = r.result; res(this.db); }; r.onerror = () => res(null); }
+      catch (e) { res(null); }
+    });
+  },
+  async idbGet() { const db = await this.idb(); if (!db) return null; return new Promise(res => { try { const q = db.transaction('kv').objectStore('kv').get('mem'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (e) { res(null); } }); },
+  async idbPut(v) { const db = await this.idb(); if (!db) return; try { db.transaction('kv', 'readwrite').objectStore('kv').put(v, 'mem'); } catch (e) {} },
+  async load() {
+    let a = null, b = null;
+    try { a = await this.idbGet(); } catch (e) {}
+    try { const r = localStorage.getItem('deskpanel.mem'); b = r ? JSON.parse(r) : null; } catch (e) {}
+    const pick = [a, b].filter(x => x && typeof x === 'object').sort((x, y) => (y._at || 0) - (x._at || 0))[0];
+    this.data = Object.assign(MEM_DEFAULT(), pick || {});
+    for (const k of ['chat', 'facts', 'people', 'log']) if (!Array.isArray(this.data[k])) this.data[k] = [];
+    this.ready = true;
+    return !!pick;
+  },
+  save() {
+    if (!this.ready) return;
+    clearTimeout(this._t);
+    this._dirty = true;
+    this._t = setTimeout(() => this.flush(), 800);
+  },
+  /* Write now: also called when the app goes to the background, where a pending write could be lost. */
+  flush() {
+    if (!this.ready || !this._dirty) return;
+    clearTimeout(this._t); this._dirty = false;
+    this.data._at = Date.now();
+    const json = JSON.stringify(this.data);
+    try { localStorage.setItem('deskpanel.mem', json); }
+    catch (e) {   // localStorage is small: keep the newest half of the log there; IndexedDB keeps everything
+      try { localStorage.setItem('deskpanel.mem', JSON.stringify({ ...this.data, log: this.data.log.slice(-800), chat: this.data.chat.slice(-60) })); } catch (x) {}
+    }
+    this.idbPut(JSON.parse(json));
+  },
+  reset(part) { if (part) this.data[part] = MEM_DEFAULT()[part]; else this.data = MEM_DEFAULT(); this.save(); }
 };
 
 /* ---------- Feedback ---------- */
@@ -166,7 +226,9 @@ function viaRelay(url, method) {
   if (!isLan(m[2]) && (method !== 'GET' || /open-meteo\.com$/.test(m[2]))) return url;   // Open-Meteo allows browsers directly
   return `${RELAY}/relay/${m[1]}/${m[2]}${m[3] && m[3].startsWith('/') ? m[3] : '/' + (m[3] || '')}`;
 }
-class NetError extends Error { constructor(msg, kind) { super(msg); this.kind = kind; } }
+class NetError extends Error { constructor(msg, kind, status) { super(msg); this.kind = kind; this.status = status; } }
+/* Error bodies come in many shapes: {detail}, {error: "..."}, {error: {message}} (Google, OpenAI), {message}. */
+const errText = j => { if (!j || typeof j !== 'object') return ''; const e = j.error; return String(j.detail || (typeof e === 'string' ? e : e && (e.message || e.status)) || j.message || ''); };
 async function http(url, { method = 'GET', body, headers = {}, timeout = 4000, text = false, retry = method === 'GET' ? 1 : 0 } = {}) {
   const real = viaRelay(url, method);
   const opts = { method, headers: { ...headers } };
@@ -174,7 +236,7 @@ async function http(url, { method = 'GET', body, headers = {}, timeout = 4000, t
   for (let attempt = 0; ; attempt++) {
     try {
       const req = fetch(real, opts).then(async r => {
-        if (!r.ok) { let d = ''; try { const j = await r.clone().json(); d = j.detail || j.error || ''; } catch (e) {} throw new NetError(d || 'The device answered with error ' + r.status, 'http'); }
+        if (!r.ok) { let d = ''; try { d = errText(await r.clone().json()); } catch (e) {} throw new NetError(d || 'The device answered with error ' + r.status, 'http', r.status); }
         const tx = await r.text();
         if (text) return tx;
         try { return JSON.parse(tx); } catch (e) { return tx; }

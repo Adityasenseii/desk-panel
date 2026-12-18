@@ -34,13 +34,14 @@ function renderClock() {
   const html = `<span class="hh">${hh}</span><span class="co">:</span><span class="mm">${mm}</span>${t.ap ? `<small>${t.ap}</small>` : ''}`;
   if ($('#ckTime').dataset.v !== html) { $('#ckTime').innerHTML = html; $('#ckTime').dataset.v = html; fitClock(); }
   $('#ckDate').textContent = dateLine(d) + (L.wx ? `  ·  ${L.wx.t}°` : '');
-  let sub = '', hot = false;
-  const T = L.timer, e = nextEvent();
-  if (cfg.auto.meeting && e && e.start - Date.now() <= 5 * 60e3 && e.start - Date.now() > -60e3) { sub = (e.title || 'Event') + '  ·  ' + inMin(e.start); hot = true; }
-  else if (T.running) sub = (T.label || 'Focus') + '  ' + mmss((T.end - Date.now()) / 1000);
-  else if (e && e.start - Date.now() < 2 * 3600e3) sub = evTime(e.start) + '   ' + (e.title || 'Busy');
-  else if (L.tv.online && L.tv.playing && L.tv.title) sub = L.tv.title;
-  $('#ckSub').textContent = sub; $('#ckSub').classList.toggle('hot', hot);
+  /* The next event and a running timer are both shown: one never hides the other. */
+  const T = L.timer, e = nextEvent(), parts = [];
+  let hot = false;
+  if (cfg.auto.meeting && e && e.start - Date.now() <= 5 * 60e3 && e.start - Date.now() > -60e3) { parts.push((e.title || 'Event') + '  ·  ' + inMin(e.start)); hot = true; }
+  else if (e && e.start - Date.now() < 2 * 3600e3) parts.push(evTime(e.start) + '   ' + (e.title || 'Busy'));
+  if (T.running) parts.push((T.label || 'Focus') + '  ' + mmss((T.end - Date.now()) / 1000));
+  if (!parts.length && L.tv.online && L.tv.playing && L.tv.title) parts.push(L.tv.title);
+  $('#ckSub').textContent = parts.join('     ·     '); $('#ckSub').classList.toggle('hot', hot);
 }
 /* Size the clock to fill the screen: one line in landscape, hours over minutes in portrait. */
 let fitCtx;
@@ -69,14 +70,15 @@ function fitClock() {
 /* ================= Home ================= */
 function renderHome() {
   const d = new Date(), t = fmtTime(d);
-  const e = cfg.home.next && hasCal() ? nextEvent() : null, T = L.timer;
-  let line = '';
-  if (T.running || T.left < T.dur) line = `<button class="nx" data-a="sheet" data-k="timer"><span class="dot acc"></span><span data-live="timer">${mmss(T.running ? (T.end - Date.now()) / 1000 : T.left)}</span><span class="dim">${T.running ? 'focus' : 'paused'}</span></button>`;
-  else if (e) {
+  /* Next event and timer each get their own line, so a running timer never hides what is coming up. */
+  const e = cfg.home.next && hasCal() ? nextEvent() : null, T = L.timer, lines = [];
+  if (e) {
     const mins = (e.start - Date.now()) / 60e3, soon = mins <= 15;
     const when = mins <= 0 ? 'now' : e.start.toDateString() === d.toDateString() ? (mins < 180 ? inMin(e.start) : 'at ' + evTime(e.start)) : 'tomorrow ' + evTime(e.start);
-    line = `<button class="nx${soon ? ' soon' : ''}" data-a="today">${soon ? '<span class="dot acc"></span>' : ''}<span class="ttl">${esc(e.title || 'Busy')}</span><span class="dim">${when}</span></button>`;
-  } else if (cfg.home.next && hasCal()) line = `<div class="nx"><span class="dim">Nothing else today</span></div>`;
+    lines.push(`<button class="nx${soon ? ' soon' : ''}" data-a="today">${soon ? '<span class="dot acc"></span>' : ''}<span class="ttl">${esc(e.title || 'Busy')}</span><span class="dim">${when}</span></button>`);
+  } else if (cfg.home.next && hasCal()) lines.push(`<div class="nx"><span class="dim">Nothing else today</span></div>`);
+  if (T.running || T.left < T.dur) lines.push(`<button class="nx tmr" data-a="sheet" data-k="timer"><span class="dot acc"></span><span class="ttl">${esc(T.label || 'Focus')}</span><span class="num" data-live="timer">${mmss(T.running ? (T.end - Date.now()) / 1000 : T.left)}</span>${T.running ? '' : '<span class="dim">paused</span>'}</button>`);
+  const line = lines.length ? `<div class="nxs">${lines.join('')}</div>` : '';
   const wx = cfg.home.weather && L.wx ? `<span class="dim"> · </span>${L.wx.t}°` : '';
   /* When the wake word is listening, the dot alone says so: the standing "Say ..." line is noise on a panel
      that is looked at all day. Errors still say what is wrong, because those need action. */
@@ -218,6 +220,14 @@ function renderToday() {
         <div class="hours">${(x.hours || []).slice(0, 6).map(h => `<div><span class="dim">${cfg.prefs.h24 ? pad(new Date(h.t).getHours()) : ((new Date(h.t).getHours() % 12) || 12) + (new Date(h.t).getHours() < 12 ? 'a' : 'p')}</span><b class="num">${h.temp}°</b><span class="${h.rain >= 40 ? 'rain' : 'dim'}">${h.rain}%</span></div>`).join('')}</div>
         <div class="dim small">Sunrise ${evTime(new Date(x.sunrise))} · Sunset ${evTime(new Date(x.sunset))}</div></div>`);
   }
+  if (Portfolio.holdings().length) {
+    const p = Portfolio.summary(), up = p.day >= 0;
+    const rows = p.rows.map(r => r.missing ? `<div class="mk pr"><span class="n">${esc(r.n || r.s)}</span><span class="p num">—</span><span class="c num"></span></div>`
+      : `<div class="mk pr"><span class="n">${esc(r.n || r.s)}<em>${r.qty} × ${fmtNum(r.price)}</em></span><span class="p num">${inr(r.value)}</span><span class="c num ${r.dayPct >= 0 ? 'up' : 'down'}">${pct(r.dayPct)}</span></div>`).join('');
+    side.push(`<div class="mks pf"><div class="th2"><span>Portfolio</span></div>
+      ${p.value ? `<div class="pfv"><b class="num">${inr(p.value)}</b><span class="num ${up ? 'up' : 'down'}">${up ? '+' : '−'}${inr(Math.abs(p.day))} today · ${pct(p.dayPct)}</span>${p.pnl != null ? `<span class="num dim">P&amp;L ${p.pnl >= 0 ? '+' : '−'}${inr(Math.abs(p.pnl))} · ${pct(p.pnlPct)}</span>` : ''}</div>` : '<div class="empty">Loading prices…</div>'}
+      ${rows}</div>`);
+  }
   if (w.includes('markets')) {
     const rows = cfg.markets.symbols.map(({ s, n }) => { const q = L.mk.quotes[s]; const up = q && q.chg >= 0;
       return `<div class="mk"><span class="n">${esc(n || s)}</span>${q ? spark(q.spark, up) : ''}<span class="p num">${q ? fmtNum(q.price) : '—'}</span><span class="c num ${q ? (up ? 'up' : 'down') : ''}">${q ? (up ? '+' : '') + q.chg.toFixed(2) + '%' : ''}</span></div>`; }).join('');
@@ -347,7 +357,48 @@ function wake(ms) {
 document.addEventListener('pointerdown', () => wake(), true);
 /* Wi-Fi came back, or the panel was brought to the front: drop the backoff and poll now. */
 addEventListener('online', healthRetryNow);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) healthRetryNow(); });
+
+/* ================= Where you were =================
+   Switching apps must not lose your place. The idle timer is paused while the app is in the background (before,
+   it ran on, went to the clock and closed whatever was open). And the exact screen — clock, home or Today, an open
+   popup with its settings section and device, and its scroll position — is saved, so it comes back as left even
+   if Android closed the app meanwhile (within 30 minutes; after that the panel starts on the clock). */
+const Nav = {
+  KEY: 'deskpanel.nav',
+  snap() {
+    return { at: Date.now(), view: isClock() ? 'clock' : onToday() ? 'today' : 'home',
+      sheet: sheet.kind ? { kind: sheet.kind, arg: sheet.arg ? JSON.parse(JSON.stringify(sheet.arg)) : null, scroll: keepScroll($('#panel')) } : null,
+      today: $('#pToday') ? $('#pToday').scrollTop : 0 };
+  },
+  save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.snap())); } catch (e) {} },
+  read() { try { const n = JSON.parse(localStorage.getItem(this.KEY) || 'null'); return n && Date.now() - n.at < 30 * 60e3 ? n : null; } catch (e) { return null; } },
+  restore(n) {
+    if (!n || n.view === 'clock') { showClock(); return false; }
+    document.body.classList.remove('clock'); clearInterval(driftT);
+    renderAll();
+    if (n.view === 'today' && cfg.home.today) { const p = $('#pages'); p.scrollTo({ left: p.clientWidth, behavior: 'auto' }); renderToday(); requestAnimationFrame(() => { $('#pToday').scrollTop = n.today || 0; }); }
+    else goHome(false);
+    if (n.sheet && SHEETS[n.sheet.kind]) {
+      sheet.kind = n.sheet.kind; sheet.arg = n.sheet.arg; $('#sheet').classList.add('open');
+      try { renderSheet(true, true); } catch (e) { closeSheet(true); }
+      requestAnimationFrame(() => restoreScroll($('#panel'), n.sheet.scroll));
+    }
+    wake();
+    return true;
+  }
+};
+let hiddenAt = 0;
+function onHide() { hiddenAt = Date.now(); clearTimeout(idleT); Nav.save(); Mem.flush(); Store.flush(); }
+function onShow() {
+  if (!hiddenAt) return;
+  hiddenAt = 0; healthRetryNow();
+  if (!isClock()) wake();          // the full idle time again, from now
+  refresh(false);
+}
+document.addEventListener('visibilitychange', () => document.hidden ? onHide() : onShow());
+addEventListener('pagehide', onHide);
+if (PL.App) { PL.App.addListener('pause', onHide); PL.App.addListener('resume', onShow); }
+setInterval(() => { if (!document.hidden) Nav.save(); }, 5000);
 (() => {
   const c = $('#clockscr'); let t = null, h = false;
   c.addEventListener('pointerdown', () => { h = false; t = setTimeout(() => { h = true; openHome(); openSheet('settings'); }, 800); });
@@ -402,8 +453,10 @@ setInterval(() => {
 /* Android back button: close a popup, else go to the clock. Never leave the app. */
 if (PL.App) PL.App.addListener('backButton', () => { if ($('#voice').classList.contains('open')) closeVoice(); else if (sheet.kind) backSheet(); else if (onToday()) goHome(); else showClock(); });
 
-/* ================= Start ================= */
-(async () => {
+/* ================= Start =================
+   After every script has loaded (the brain and assistant come after this file). */
+function boot(fn) { document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', fn) : setTimeout(fn, 0); }
+boot(async () => {
   if (!IS_APP && /^https?:$/.test(location.protocol)) {
     try { const h = await http(location.origin + '/health', { timeout: 2500, retry: 0 }); if (h && h.deskpanel) RELAY = location.origin; } catch (e) {}
   }
@@ -413,8 +466,12 @@ if (PL.App) PL.App.addListener('backButton', () => { if ($('#voice').classList.c
   L.timer.dur = L.timer.left = (cfg.prefs.focus || 25) * 60;
   applyLook();
   if (cfg.demo) demoInit();
-  showClock();
+  await Mem.load(); migrateMemory();
+  Nav.restore(Nav.read());
   refresh(true);
+  if (Portfolio.holdings().length) Portfolio.load().then(() => onToday() && renderToday()).catch(() => {});
+  setInterval(() => { Habit.check(); }, 60e3);
+  setInterval(() => { if (onToday() && Portfolio.holdings().length) Portfolio.load(60e3).then(renderToday).catch(() => {}); }, 2 * 60e3);
   /* Right after the phone boots, Wi-Fi comes up late. For the first two minutes keep trying every 5 seconds
      instead of backing off, so every device connects the moment the network is there. */
   { let n = 0; const t = setInterval(() => { healthRetryNow(); if (++n >= 24) clearInterval(t); }, 5000); }
@@ -422,4 +479,4 @@ if (PL.App) PL.App.addListener('backButton', () => { if ($('#voice').classList.c
   if (Wake.wanted()) setTimeout(() => Wake.start(), 1500);
   if (document.fonts) document.fonts.ready.then(fitClock);
   let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { fitClock(); if (!drag) { if (!onToday()) goHome(false); renderAll(); } }, 120); });
-})();
+});

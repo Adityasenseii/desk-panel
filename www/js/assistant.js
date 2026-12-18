@@ -68,13 +68,13 @@ const cap = s => { s = String(s || '').trim(); return s.charAt(0).toUpperCase() 
 const titleCase = s => cap(s).replace(/\bwith (\w)/g, (m, c) => 'with ' + c.toUpperCase());
 
 const Assist = {
-  async addEvent({ title, start, end, allDay = false, alert = 10 }) {
+  async addEvent({ title, start, end, allDay = false, alert = 10, location, notes }) {
     if (await ensureCalendar()) {
-      await PL.DeskSystem.addEvent({ title, start: +start, end: +end, allDay, alertMinutes: alert, calendarId: cfg.calendar.calId ?? -1 });
+      await PL.DeskSystem.addEvent({ title, start: +start, end: +end, allDay, alertMinutes: alert, calendarId: cfg.calendar.calId ?? -1, ...(location ? { location } : {}), ...(notes ? { notes } : {}) });
       setTimeout(() => Cal.load().then(renderAll), 800);
       return 'phone';
     }
-    cfg.localEvents.push({ id: uid(), title, start: +start, end: +end });
+    cfg.localEvents.push({ id: uid(), title, start: +start, end: +end, ...(location ? { where: location } : {}) });
     cfg.localEvents = cfg.localEvents.filter(e => e.end > Date.now() - 864e5);
     Store.save(); Cal.mergeLocal(); renderAll();
     return 'local';
@@ -93,21 +93,31 @@ const Assist = {
   taskFind(text) { const q = text.toLowerCase().replace(/^(the|my) /, ''); return cfg.tasks.find(x => !x.done && x.text.toLowerCase().includes(q)) || cfg.tasks.find(x => !x.done && q.includes(x.text.toLowerCase())); }
 };
 
-/* ================= Understanding a sentence ================= */
+/* ================= Understanding a sentence =================
+   Clear commands are understood on the phone (instant, offline). Everything else goes to the brain. Both kinds
+   of exchange go into the conversation log, so the brain can follow up on a command handled locally. */
 async function understand(raw) {
   const said = String(raw || '').replace(/^\s*(hey |ok |okay )?jarvis[,\s]*/i, '').trim();
+  if (!said) return null;
+  const local = await understandLocal(said);
+  if (local === AI) return ai(said, null);
+  if (local != null && local !== '') { Brain.remember('user', said); Brain.remember('model', local); }
+  return local;
+}
+const AI = Symbol('ai');
+async function understandLocal(said) {
   const t = normSpeech(said).trim();
   if (!t) return null;
   const q = await quickReply(t, said);
   if (q !== null) return q;
   // Several things in one sentence ("lights off and projector on"): the brain handles it best.
-  if (Brain.configured() && /\b(and|then|also|but)\b/.test(t) && !/^(please )?(remind me|add|schedule|create|put|book|set (a|an) (reminder|alarm|timer))\b/.test(t)) return ai(said, null);
+  if (Brain.configured() && /\b(and|then|also|but)\b/.test(t) && !/^(please )?(remind me|add|schedule|create|put|book|set (a|an) (reminder|alarm|timer))\b/.test(t)) return AI;
 
   // Reminders: "remind me to call mom at 6", "remind me in 20 minutes to stretch"
   if (/^(please )?(remind me|set (a|an) reminder|reminder)\b/.test(t)) {
     const w = parseWhen(said);
     const text = cap(w.rest.replace(/^(please )?(remind me|set (a|an) reminder|reminder)( to| about| that| for)?\s*/, '').replace(/\b(to|about)\s*$/, '')) || 'Reminder';
-    if (!w.start) return ai(said, 'When should I remind you? For example, “remind me to call mom at 6 pm”.');
+    if (!w.start) return Brain.configured() ? AI : 'When should I remind you? For example, “remind me to call mom at 6 pm”.';
     await Assist.addReminder(text, w.start);
     return `Okay, I'll remind you to ${text.toLowerCase()} ${sayDay(w.start)} at ${sayTime(w.start)}.`;
   }
@@ -171,7 +181,7 @@ async function understand(raw) {
       .replace(/\b(to|in|on|into) (my |the )?calendar\b/, '').replace(/^(calendar )?(event|entry)\s*/, '').replace(/^(called|titled|named|for|about)\s+/, '').replace(/\s+(on|at|for|by)$/, '').trim();
     if (/^with\b/.test(title)) title = 'meeting ' + title;
     title = titleCase(title || 'Event');
-    if (!w.start || (!w.hasTime && !w.hasDate)) return ai(said, `When is “${title}”? Say it with a day and time, like “tomorrow at 4 pm”.`);
+    if (!w.start || (!w.hasTime && !w.hasDate)) return Brain.configured() ? AI : `When is “${title}”? Say it with a day and time, like “tomorrow at 4 pm”.`;
     const allDay = !w.hasTime && /\b(birthday|deadline|holiday|leave)\b/i.test(title);
     let start = w.start, end;
     if (allDay) { start = new Date(Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())); end = new Date(+start + 864e5); }
@@ -184,205 +194,9 @@ async function understand(raw) {
   const r = deviceCommand(said);
   if (r) return r;
 
-  return ai(said, null);
+  return AI;
 }
 const spokenDur = s => { const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60; return [h && h + (h === 1 ? ' hour' : ' hours'), m && m + (m === 1 ? ' minute' : ' minutes'), sec && sec + ' seconds'].filter(Boolean).join(' '); };
-
-/* ================= The brain: an AI model that can use the panel's controls =================
-   Free options: Gemini (key from aistudio.google.com) or any OpenAI-compatible server, such as
-   Ollama or LM Studio on the laptop, Groq's free tier, or Hermes Agent's API server.
-   The model is given "tools" (modes, lights, calendar, timers…) and calls them itself, so
-   “dim the strip and put on something chill” works without a fixed phrase. */
-const isoLocal = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-const fromIso = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/); return m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) : null; };
-const S = (type, description, extra) => ({ type, description, ...extra });
-
-const CHAT_KEEP = 120;     // turns kept on the phone
-const CHAT_SEND = 24;      // turns sent to the model each time
-const TOOLS = [
-  { name: 'run_mode', description: 'Run one of the saved modes, which sets several devices at once.', parameters: { type: 'object', properties: { name: S('string', 'Mode name') }, required: ['name'] } },
-  { name: 'control_lights', description: 'Control the LED strip behind the monitor, the WiZ bulb, or both.', parameters: { type: 'object', properties: {
-    target: S('string', 'Which light', { enum: ['strip', 'bulb', 'all'] }), power: S('boolean', 'On or off'), brightness: S('integer', 'Brightness 1 to 100'),
-    color: S('string', 'Colour name or hex such as #ff8800'), effect: S('string', 'Strip animation name such as Aurora, Candle, Rainbow, Fire 2012, Pacifica, Breathe'),
-    white: S('string', 'Bulb white tone', { enum: ['warm', 'neutral', 'cool'] }) }, required: ['target'] } },
-  { name: 'screen_sync', description: 'Turn the strip’s screen sync (ambient light from the monitor picture) on or off.', parameters: { type: 'object', properties: { on: S('boolean', 'On or off') }, required: ['on'] } },
-  { name: 'set_monitor', description: 'Set the monitor brightness.', parameters: { type: 'object', properties: { brightness: S('integer', '0 to 100') }, required: ['brightness'] } },
-  { name: 'projector', description: 'Control the projector (Google TV). It can be turned off, and controlled once on; turning it on only works if it is still on the network.', parameters: { type: 'object', properties: {
-    action: S('string', 'What to do', { enum: ['on', 'off', 'play', 'pause', 'next', 'previous', 'mute'] }), volume: S('integer', 'Volume 0 to 100') } } },
-  { name: 'add_event', description: 'Add an event to the user’s calendar.', parameters: { type: 'object', properties: {
-    title: S('string', 'Short title'), start: S('string', 'Local start, YYYY-MM-DDTHH:MM (or YYYY-MM-DD for all day)'), end: S('string', 'Local end, YYYY-MM-DDTHH:MM'), all_day: S('boolean', 'All-day event') }, required: ['title', 'start'] } },
-  { name: 'get_calendar', description: 'List the events on a day.', parameters: { type: 'object', properties: { date: S('string', 'YYYY-MM-DD') }, required: ['date'] } },
-  { name: 'add_reminder', description: 'Remind the user at a time (spoken on the panel and a phone alert).', parameters: { type: 'object', properties: { text: S('string', 'What to remind'), at: S('string', 'Local time YYYY-MM-DDTHH:MM') }, required: ['text', 'at'] } },
-  { name: 'timer', description: 'Start, stop, pause or resume the countdown timer, or ask how long is left.', parameters: { type: 'object', properties: {
-    action: S('string', 'What to do', { enum: ['start', 'stop', 'pause', 'resume', 'status'] }), seconds: S('integer', 'Length for start'), label: S('string', 'Name, such as Pasta') }, required: ['action'] } },
-  { name: 'set_alarm', description: 'Set an alarm in the phone’s Clock app.', parameters: { type: 'object', properties: { time: S('string', 'HH:MM, 24-hour'), label: S('string', 'Label') }, required: ['time'] } },
-  { name: 'tasks', description: 'The user’s to-do list.', parameters: { type: 'object', properties: {
-    action: S('string', 'What to do', { enum: ['add', 'done', 'remove', 'list', 'clear_done'] }), text: S('string', 'The task') }, required: ['action'] } },
-  { name: 'get_weather', description: 'Current weather and today’s forecast.', parameters: { type: 'object', properties: {} } },
-  { name: 'get_news', description: 'Top headlines.', parameters: { type: 'object', properties: {} } },
-  { name: 'remember', description: 'Save a fact or preference the user asks you to remember for later conversations.', parameters: { type: 'object', properties: { fact: S('string', 'The fact, in a short sentence') }, required: ['fact'] } },
-  { name: 'forget', description: 'Delete a remembered fact.', parameters: { type: 'object', properties: { fact: S('string', 'Words from the fact to delete') }, required: ['fact'] } }
-];
-
-async function runTool(name, a = {}) {
-  const rgb = c => { c = String(c || '').toLowerCase().trim(); if (COLORS[c]) return hex2rgb(COLORS[c]); if (/^#?[0-9a-f]{6}$/.test(c)) return hex2rgb(c); return null; };
-  switch (name) {
-    case 'run_mode': { const m = cfg.modes.find(x => x.name.toLowerCase() === String(a.name).toLowerCase()) || cfg.modes.find(x => String(a.name).toLowerCase().includes(x.name.toLowerCase())); if (!m) return { error: 'No such mode. Modes: ' + cfg.modes.map(x => x.name).join(', ') }; await applyMode(m); return { ok: true, mode: m.name }; }
-    case 'control_lights': {
-      const strip = a.target !== 'bulb', bulb = a.target !== 'strip';
-      if (a.power === false) { if (strip) Act.ledPower(false); if (bulb) Act.bulbPower(false); return { ok: true, power: false }; }
-      if (a.power === true) { if (strip) Act.ledPower(true); if (bulb) Act.bulbPower(true); }
-      const c = rgb(a.color);
-      if (a.color && !c) return { error: 'Unknown colour. Use a hex code.' };
-      if (strip) {
-        if (a.effect) { const fx = fxList().find(x => x.n.toLowerCase() === String(a.effect).toLowerCase()) || fxList().find(x => x.n.toLowerCase().includes(String(a.effect).toLowerCase())); if (fx) Act.ledFx(fx.i); }
-        else if (c) { L.wled.slot = 0; await Act.ledMode('color'); Act.ledColor(c, true); }
-        if (a.brightness) Act.ledBri(clamp(a.brightness, 1, 100), true);
-      }
-      if (bulb) {
-        if (c) Act.bulbRgb(c, true); else if (a.white) Act.bulbK({ warm: 2700, neutral: 4000, cool: 6000 }[a.white] || 2700, true);
-        if (a.brightness) Act.bulbBri(clamp(a.brightness, 10, 100), true);
-      }
-      return { ok: true };
-    }
-    case 'screen_sync': Act.ledMode(a.on ? 'sync' : 'color'); return { ok: true };
-    case 'set_monitor': Act.monBri(clamp(+a.brightness || 0, 0, 100), true); return { ok: true };
-    case 'projector': {
-      if (a.volume != null) Act.tvVol(clamp(+a.volume, 0, 100), true);
-      if (a.action === 'off') Act.tvStandby();
-      if (a.action === 'on') { TV.wake(); return { ok: true, note: L.tv.online ? 'Already on' : 'Wake sent; if it stays off the user must use its remote' }; }
-      if (a.action === 'mute') Act.tvKey('VOLUME_MUTE');
-      if (['play', 'pause', 'next', 'previous'].includes(a.action)) Act.tvMedia(a.action);
-      return { ok: true, online: L.tv.online };
-    }
-    case 'add_event': {
-      let s = fromIso(a.start); if (!s) return { error: 'Bad start time' };
-      const allDay = !!a.all_day || !/T\d/.test(a.start); let e = fromIso(a.end);
-      if (allDay) { s = new Date(Date.UTC(s.getFullYear(), s.getMonth(), s.getDate())); e = new Date(+s + 864e5); } else if (!e || e <= s) e = new Date(+s + 30 * 60e3);
-      const where = await Assist.addEvent({ title: titleCase(a.title || 'Event'), start: s, end: e, allDay, alert: allDay ? -1 : 10 });
-      return { ok: true, saved_to: where === 'phone' ? 'phone calendar' : 'desk panel only (calendar access not given)' };
-    }
-    case 'get_calendar': { const d = fromIso(a.date) || new Date(); return { events: L.cal.events.filter(e => e.start.toDateString() === d.toDateString()).map(e => ({ title: e.title, start: isoLocal(e.start), end: e.end ? isoLocal(e.end) : null })) }; }
-    case 'add_reminder': { const at = fromIso(a.at); if (!at) return { error: 'Bad time' }; await Assist.addReminder(cap(a.text || 'Reminder'), at); return { ok: true }; }
-    case 'timer': {
-      if (a.action === 'stop') Act.timerReset(); else if (a.action === 'pause') Act.timerPause(); else if (a.action === 'resume') Act.timerStart();
-      else if (a.action === 'start') { if (!(a.seconds > 0)) return { error: 'Need seconds' }; Assist.timer(Math.round(a.seconds), a.label ? cap(a.label) : 'Timer'); }
-      return { running: L.timer.running, seconds_left: L.timer.running ? Math.round((L.timer.end - Date.now()) / 1000) : 0 };
-    }
-    case 'set_alarm': { const [h, m] = String(a.time).split(':').map(Number); await Assist.alarm(h, m || 0, a.label); return { ok: true }; }
-    case 'tasks': {
-      if (a.action === 'add') { Assist.taskAdd(a.text || ''); return { ok: true }; }
-      if (a.action === 'list') return { open: cfg.tasks.filter(x => !x.done).map(x => x.text) };
-      if (a.action === 'clear_done') { cfg.tasks = cfg.tasks.filter(x => !x.done); Store.save(); return { ok: true }; }
-      const x = Assist.taskFind(a.text || ''); if (!x) return { error: 'Not on the list' };
-      if (a.action === 'remove') cfg.tasks = cfg.tasks.filter(y => y !== x); else x.done = true;
-      Store.save(); return { ok: true, task: x.text };
-    }
-    case 'get_weather': return L.wx ? { now_c: L.wx.t, sky: WX.words(L.wx.code), high_c: L.wx.hi, low_c: L.wx.lo, rain_chance: L.wx.rain, place: cfg.weather.name } : { error: 'Weather is not set up' };
-    case 'get_news': return { headlines: L.news.items.slice(0, 6).map(x => x.title) };
-    case 'remember': { const f = cap(String(a.fact || '').trim()); if (f) { cfg.voice.memory = [...cfg.voice.memory.filter(x => x !== f), f].slice(-40); Store.save(); } return { ok: true }; }
-    case 'forget': { const q = String(a.fact || '').toLowerCase(), n = cfg.voice.memory.length; cfg.voice.memory = cfg.voice.memory.filter(x => !x.toLowerCase().includes(q)); Store.save(); return { removed: n - cfg.voice.memory.length }; }
-  }
-  return { error: 'Unknown tool' };
-}
-
-const Brain = {
-  at: 0, pending: null, noThinkCfg: false,
-  configured() { const a = cfg.voice.ai; return a.provider === 'openai' ? !!a.url : !!a.key; },
-  label() { return cfg.voice.ai.provider === 'openai' ? 'your AI server' : 'Gemini'; },
-  system() {
-    const now = new Date(), off = -now.getTimezoneOffset(), tz = (off >= 0 ? '+' : '-') + pad(Math.floor(Math.abs(off) / 60)) + ':' + pad(Math.abs(off) % 60);
-    const name = cfg.voice.name ? `The user's name is ${cfg.voice.name}; use it now and then, not every reply.` : '';
-    return `You are Jarvis, the voice assistant built into a desk control panel. You speak through a speaker, so:
-- Reply in one to three short spoken sentences. No lists, no markdown, no emoji, no URLs. Say numbers and times the way a person would.
-- Calm, capable, lightly witty, never servile. Don't repeat the question back.
-- When the user asks for something to be done, do it with the tools, then confirm briefly. Several tools can be used in one turn.
-- If a request is unclear and getting it wrong matters, ask one short question.
-${name}
-Now: ${isoLocal(now)} (${now.toLocaleDateString('en-GB', { weekday: 'long' })}), time zone ${tz}. Location: ${cfg.weather.name || 'India'}.
-Modes: ${cfg.modes.map(m => m.name).join(', ')}.
-Devices: LED strip behind the monitor (WLED: colours, effects, screen sync), WiZ bulb, monitor brightness, projector (Google TV; it can usually only be switched on with its remote).
-Right now: strip ${L.wled.state ? (L.wled.state.on ? 'on' : 'off') : 'unknown'}, bulb ${L.bulb.on ? 'on' : 'off'}, projector ${L.tv.online ? 'on' : 'off'}${L.tv.title ? ', playing ' + L.tv.title : ''}${L.timer.running ? ', timer running' : ''}.
-Upcoming events: ${L.cal.events.filter(e => e.start > now).slice(0, 8).map(e => `${e.title} ${isoLocal(e.start)}`).join('; ') || 'none'}.
-Open tasks: ${cfg.tasks.filter(x => !x.done).slice(0, 10).map(x => x.text).join('; ') || 'none'}.
-${cfg.voice.memory.length ? 'Things the user asked you to remember: ' + cfg.voice.memory.join(' | ') : ''}`;
-  },
-  /* The conversation is kept on the phone and survives a restart, so Jarvis picks up where you left off.
-     A rolling window goes to the model: enough to follow a thread, small enough to stay fast and cheap. */
-  remember(role, text) {
-    const log = cfg.voice.chat || (cfg.voice.chat = []);
-    log.push({ role, text: String(text || '').slice(0, 500) });
-    if (log.length > CHAT_KEEP) cfg.voice.chat = log.slice(-CHAT_KEEP);
-    this.at = Date.now();
-    Store.save();
-  },
-  recent() { return (cfg.voice.chat || []).slice(-CHAT_SEND); },
-  forget() { cfg.voice.chat = []; Store.save(); },
-
-  async ask(said) {
-    const out = cfg.voice.ai.provider === 'openai' ? await this.openai(said) : await this.gemini(said);
-    this.remember('user', said); this.remember('model', out);
-    renderAll();
-    return out;
-  },
-
-  async gemini(said) {
-    const a = cfg.voice.ai, model = a.model || 'gemini-flash-lite-latest';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(a.key)}`;
-    const contents = this.recent().map(h => ({ role: h.role === 'user' ? 'user' : 'model', parts: [{ text: h.text }] }));
-    contents.push({ role: 'user', parts: [{ text: said }] });
-    const tools = [{ functionDeclarations: TOOLS }];
-    /* Spoken replies are short, and a thinking pass costs seconds of silence before Jarvis answers,
-       so thinking is off. Models that do not know the field reject the call: then ask again without it. */
-    const gen = { temperature: 0.4, maxOutputTokens: 220 };
-    const send = body => http(url, { method: 'POST', timeout: 12000, body });
-    const ask = async () => {
-      const base = { systemInstruction: { parts: [{ text: this.system() }] }, contents, tools };
-      if (this.noThinkCfg) return send({ ...base, generationConfig: gen });
-      try { return await send({ ...base, generationConfig: { ...gen, thinkingConfig: { thinkingBudget: 0 } } }); }
-      catch (e) { if (!/thinking|400|invalid/i.test(String(e && e.message))) throw e; this.noThinkCfg = true; return send({ ...base, generationConfig: gen }); }
-    };
-    for (let round = 0; round < 5; round++) {
-      const j = await ask();
-      const c = j && j.candidates && j.candidates[0], parts = (c && c.content && c.content.parts) || [];
-      const calls = parts.filter(p => p.functionCall);
-      if (!calls.length) return parts.map(p => p.text || '').join('').trim() || 'Done.';
-      contents.push(c.content);
-      const responses = [];
-      for (const p of calls) { let r; try { r = await runTool(p.functionCall.name, p.functionCall.args || {}); } catch (e) { r = { error: explain(e) }; } responses.push({ functionResponse: { name: p.functionCall.name, response: r } }); }
-      contents.push({ role: 'user', parts: responses });
-    }
-    return 'Done.';
-  },
-
-  async openai(said) {
-    const a = cfg.voice.ai, base = a.url.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
-    const url = /\/v\d+$/.test(base) ? base + '/chat/completions' : base + '/v1/chat/completions';
-    const headers = a.okey ? { Authorization: 'Bearer ' + a.okey } : {};
-    const messages = [{ role: 'system', content: this.system() }, ...this.recent().map(h => ({ role: h.role === 'user' ? 'user' : 'assistant', content: h.text })), { role: 'user', content: said }];
-    const tools = TOOLS.map(t => ({ type: 'function', function: t }));
-    for (let round = 0; round < 5; round++) {
-      const j = await http(url, { method: 'POST', headers, timeout: 45000, body: { model: a.omodel || 'default', messages, tools, temperature: 0.4, max_tokens: 600 } });
-      const m = j && j.choices && j.choices[0] && j.choices[0].message;
-      if (!m) throw new Error('The AI server gave no answer');
-      if (!m.tool_calls || !m.tool_calls.length) return String(m.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim() || 'Done.';
-      messages.push(m);
-      for (const tc of m.tool_calls) {
-        let args = {}; try { args = JSON.parse(tc.function.arguments || '{}'); } catch (e) {}
-        let r; try { r = await runTool(tc.function.name, args); } catch (e) { r = { error: explain(e) }; }
-        messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(r) });
-      }
-    }
-    return 'Done.';
-  }
-};
-
-/* Kept for older callers: answer with the brain, or a fallback line. */
-async function ai(said, fallback) {
-  if (!Brain.configured()) return fallback || (/^(what|who|how|why|when|where|which|tell me|explain|is |are |can |should |do |does )/i.test(said.trim()) ? 'To answer questions like that, connect a brain in Settings › Voice. Gemini’s free key works.' : null);
-  try { return await Brain.ask(said); }
-  catch (e) { return fallback || `I couldn't reach ${Brain.label()}. ${explain(e)}`; }
-}
 
 /* ================= Briefing ================= */
 function briefing() {
@@ -408,9 +222,13 @@ async function quickReply(t, said) {
     if (/^(no|nope|nah|not now|later|cancel|don'?t|skip)\b/.test(t)) { Brain.pending = null; return p.no || 'Okay.'; }
   }
   Brain.pending = null;
-  if (/\b(brief me|briefing|good morning|morning update|daily brief|how('s| is) my day|what('s| does) my day look like)\b/.test(t)) return briefing();
+  /* With a brain, a briefing is written fresh from day_brief; without one, the local summary below. */
+  if (/\b(brief me|briefing|good morning|morning update|daily brief|summary of my (day|schedule)|how('s| is) my day|what('s| does) my day look like)\b/.test(t)) return Brain.configured() ? AI : briefing();
   let m = t.match(/^(?:please )?remember (?:that )?(.+)$/);
-  if (m && !Brain.configured()) { const f = cap(m[1]); cfg.voice.memory = [...cfg.voice.memory.filter(x => x !== f), f].slice(-40); Store.save(); return 'Noted.'; }
+  if (m && !Brain.configured()) { Memory.addFact(m[1], 'other', 'said'); return 'Noted.'; }
+  /* Instant, with or without a brain. */
+  if (cfg.voice.name && /^(what('?s| is) my name|who am i|do you (know|remember) my name)\b/.test(t)) return `You're ${cfg.voice.name}.`;
+  if (/^(what('?s| is) (the |today'?s )?date|what day is (it|today)|which day is it)\b/.test(t)) return 'It’s ' + new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + '.';
   if (/^(shut up|quiet|be quiet|that'?s all|never ?mind|nothing|cancel|no thanks|thanks?|thank you)( jarvis| you| very much| that| it)?$/.test(t)) return '';   // ends the conversation
   return null;
 }

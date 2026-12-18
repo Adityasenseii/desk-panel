@@ -144,7 +144,7 @@ const SHEETS = {
 };
 
 /* ================= Settings ================= */
-const SECS = [['home', 'Home screen'], ['modes', 'Modes'], ['devices', 'Devices'], ['today', 'Today page'], ['voice', 'Voice'], ['auto', 'Automations'], ['display', 'Display'], ['about', 'About']];
+const SECS = [['home', 'Home screen'], ['modes', 'Modes'], ['devices', 'Devices'], ['today', 'Today page'], ['jarvis', 'Jarvis'], ['voice', 'Voice'], ['auto', 'Automations'], ['display', 'Display'], ['about', 'About']];
 function settingsView(a) {
   let title = 'Settings', content = '', back = false;
   if (a.dev) { [title, content] = devSetup(a.dev); back = true; }
@@ -215,11 +215,16 @@ const SEC = {
         <div class="box">${cfg.markets.symbols.map((s, i) => `<div class="conn"><div><div class="nm">${esc(s.n)}</div><div class="ds">${esc(s.s)}</div></div><button class="mini" data-a="sym-del" data-k="${i}" aria-label="Remove">✕</button></div>`).join('')}</div>
         <div class="chips wrap">${symQuick.filter(([s]) => !cfg.markets.symbols.some(x => x.s === s)).map(([s, n]) => `<button class="chip" data-a="sym-add" data-k="${esc(s + '|' + n)}">+ ${n}</button>`).join('')}</div>
         <div class="inline"><input class="search" data-f="_symS" placeholder="Symbol, e.g. TCS.NS"><input class="search grow" data-f="_symN" placeholder="Name"><button class="btn" data-a="sym-custom">Add</button></div>
-        ${resDiv('sym')}<p class="note">Prices from Yahoo Finance. Indian stocks end in .NS (NSE) or .BO (BSE).</p></div>`;
+        ${resDiv('sym')}<p class="note">Prices from Yahoo Finance. Indian stocks end in .NS (NSE) or .BO (BSE).</p></div>
+      <div class="group"><div class="gt">Portfolio</div>
+        <p class="note">Your holdings, shown on the Today page with live value and today’s change. Jarvis can read and edit them: “how’s my portfolio”, “I bought 10 more Infosys at 1,520”.</p>
+        ${Portfolio.holdings().length ? `<div class="box">${Portfolio.holdings().map((h, i) => { const q = L.mk.quotes[h.s]; return `<div class="conn"><div><div class="nm">${esc(h.n || h.s)}</div><div class="ds">${esc(h.s)} · ${fmtNum(h.qty)} × ${h.avg ? fmtNum(h.avg) : '?'}${q ? ' · now ' + fmtNum(q.price) : ''}</div></div><button class="mini" data-a="pf-del" data-k="${i}" aria-label="Remove">✕</button></div>`; }).join('')}</div>` : ''}
+        <div class="inline"><input class="search" data-f="_pfS" placeholder="Symbol, e.g. INFY.NS"><input class="search sm" data-f="_pfQ" type="number" inputmode="decimal" placeholder="Shares"><input class="search sm" data-f="_pfA" type="number" inputmode="decimal" placeholder="Avg price"><button class="btn" data-a="pf-add">Add</button></div>
+        ${resDiv('pf')}</div>`;
   },
   voice() {
     const st = !cfg.voice.wake ? 'Off' : Wake.active ? 'Listening for “' + WAKE_PHRASE() + '”' : Wake.busy ? 'Starting…' : (Wake.err || 'Not running');
-    const V = cfg.voice, T = V.tts, A = V.ai;
+    const V = cfg.voice, T = V.tts;
     const opt = (list, cur) => list.map(([k, n]) => `<option value="${esc(k)}" ${k === cur ? 'selected' : ''}>${esc(n)}</option>`).join('');
     const engineName = { kokoro: 'Kokoro on the PC · ' + (KOKORO_VOICES.find(x => x[0] === T.kokoro) || [, T.kokoro])[1], piper: 'Piper on the phone · ' + (PIPER_VOICES.find(x => x[0] === T.piper) || [, ''])[1], system: 'the phone’s own voice' }[Voice.current()];
     const hubLine = !cfg.hub.url ? 'Needs the PC hub.' : { ready: 'Ready on the PC hub.', downloading: 'The hub is downloading the voice (about 120 MB, once).', loading: 'Starting on the hub…', missing: 'Not installed on the hub. On the laptop run: python -m pip install -r requirements.txt, then restart the hub.', error: 'The hub could not start it: ' + (Voice.hubErr || ''), unreachable: 'The hub is not reachable right now. The phone voice is used until it is back.' }[Voice.hub] || 'Checking the hub…';
@@ -253,19 +258,8 @@ const SEC = {
         <div class="lab">Phone voice</div>
         <div class="btnrow"><button class="btn" data-a="tts-sys">Android voice settings</button></div></div>
 
-      <div class="group"><div class="gt">Brain</div>
-        <p class="note">Commands such as modes, lights, timers, reminders, tasks and calendar work on the phone without one. The brain answers everything else, understands free wording, and can do several things at once.</p>
-        ${seg('ai-provider', [['gemini', 'Gemini (free key)'], ['openai', 'My own AI server']], A.provider)}
-        ${A.provider === 'openai'
-          ? `${field('voice.ai.url', 'Server address', A.url, 'http://192.168.101.200:11434/v1', 'text', 'Any OpenAI-compatible server: Ollama or LM Studio on the laptop, Groq’s free tier, or Hermes Agent’s API server. Pick a model that supports tools.')}
-             ${field('voice.ai.omodel', 'Model', A.omodel, 'qwen3:8b')}
-             ${field('voice.ai.okey', 'API key (if it needs one)', A.okey, '', 'password')}`
-          : `${field('voice.ai.key', 'Gemini API key', A.key, 'Paste your key', 'password', 'Free at aistudio.google.com › Get API key.')}
-             ${field('voice.ai.model', 'Model', A.model, 'gemini-flash-lite-latest', 'text', 'Flash Lite answers fastest. Thinking is turned off so Jarvis replies straight away.')}`}
-        <div class="btnrow"><button class="btn" data-a="ai-test">Test</button></div>${resDiv('ai')}
-        ${field('voice.name', 'What should Jarvis call you?', V.name, 'Your first name')}
-        <div class="lab">Remembered</div>
-        ${V.memory.length ? V.memory.map((m, i) => `<div class="conn"><div class="nm">${esc(m)}</div><button class="btn" data-a="mem-del" data-k="${i}">Forget</button></div>`).join('') : '<p class="note">Nothing yet. Say “remember that I take my coffee black”.</p>'}</div>
+      <div class="group"><div class="gt">Brain and memory</div>
+        <button class="conn" data-a="set-sec" data-k="jarvis"><div><div class="nm">${Brain.configured() ? esc(Brain.label()) + ' · ' + esc(brainModel()) : 'Not connected'}</div><div class="ds">Personality, what Jarvis knows about you, habits and research are in Jarvis.</div></div><span class="chev">Open</span></button></div>
 
       <div class="group"><div class="gt">Conversation</div>
         ${row('Keep listening after a reply', tgl('pref', V.followUp, 'Follow-up', 'voice.followUp'), 'For a few seconds, so you can answer or ask more without the wake word.')}
@@ -280,7 +274,58 @@ const SEC = {
         <b>Timers and alarms</b> · “10 minute timer”, “cancel the timer”, “set an alarm for 6:30 am”.<br>
         <b>Tasks</b> · “add buy milk to my list”, “what’s on my list”, “mark buy milk as done”.<br>
         <b>Day</b> · “brief me”, “weather”, “news”, “what’s next”.<br>
-        <b>With a brain</b> · “dim everything and put on something cosy”, “turn off the bulb and set the strip to blue”, “remember that my standup is at 10”, any question.</p></div>`;
+        <b>With a brain</b> · “set the mood for reading”, “add a call with Priya Friday at 6”, “summarise my day”, “how’s my portfolio doing and why”, “why is the market down today”, “remember that my standup is at 10”, or just talk.</p></div>`;
+  },
+  jarvis() {
+    const A = cfg.voice.ai, M = Mem.data, c = sheet.confirm;
+    const P = A.provider;
+    const facts = [...M.facts].reverse(), habits = Habit.summary(12);
+    const TAGS = { preference: 'Likes', routine: 'Routine', work: 'Work', plan: 'Plan', personal: 'Personal', other: 'Note' };
+    const keyFor = { gemini: field('voice.ai.key', 'Gemini API key', A.key, 'Paste your key', 'password', 'Free at aistudio.google.com › Get API key. The free tier is plenty for a desk panel.')
+        + `<div class="lab">Model</div>${seg('ai-model', [['gemini-flash-lite-latest', 'Flash Lite · fastest'], ['gemini-flash-latest', 'Flash · smarter']], A.model, 'model')}`,
+      openai: field('voice.ai.oaKey', 'OpenAI API key', A.oaKey, 'sk-…', 'password', 'platform.openai.com › API keys. Paid per use: a day of normal talking costs a few rupees with GPT-5.4 mini.')
+        + `<div class="lab">Model</div>${seg('ai-model', [['gpt-5.4-mini', 'GPT-5.4 mini · best'], ['gpt-5.4-nano', 'GPT-5.4 nano · cheapest']], A.oaModel, 'oaModel')}`,
+      custom: field('voice.ai.url', 'Server address', A.url, 'http://192.168.0.150:11434/v1', 'text', 'Any OpenAI-compatible server: Ollama or LM Studio on the laptop, Groq, OpenRouter. Pick a model that supports tools.')
+        + field('voice.ai.omodel', 'Model', A.omodel, 'qwen3:8b') + field('voice.ai.okey', 'API key (if it needs one)', A.okey, '', 'password') };
+    return `<div class="group"><div class="gt">Brain</div>
+        <p class="note">Clear commands (modes, lights, timers, reminders) are understood on the phone instantly, even offline. The brain handles everything else: free wording, questions, planning your day, ambience, research and conversation.</p>
+        ${seg('ai-provider', [['gemini', 'Gemini'], ['openai', 'OpenAI'], ['custom', 'Other server']], P)}
+        ${keyFor[P] || ''}
+        <div class="btnrow"><button class="btn pri" data-a="ai-test">Test</button></div>${resDiv('ai')}</div>
+
+      <div class="group"><div class="gt">Personality</div>
+        ${seg('ai-persona', [['jarvis', 'Jarvis'], ['friend', 'Friend'], ['brief', 'Brief']], A.persona)}
+        <p class="note">${{ jarvis: 'Composed, precise, quietly witty. Anticipates what you need.', friend: 'Warm and relaxed, with banter. Asks about your day when you just want to talk.', brief: 'As few words as possible.' }[A.persona] || ''}</p>
+        ${field('voice.name', 'What should Jarvis call you?', cfg.voice.name, 'Your first name')}</div>
+
+      <div class="group"><div class="gt">Abilities</div>
+        ${row('Research the web', tgl('pref', A.research, 'Research the web', 'voice.ai.research'), A.key || A.oaKey ? 'For news, markets and anything current, Jarvis searches the web (Google Search through Gemini, or OpenAI web search) and answers with sources.' : 'Needs a Gemini or OpenAI key.')}
+        ${row('Learn from conversations', tgl('pref', A.learn, 'Learn from conversations', 'voice.ai.learn'), 'A minute after you stop talking, Jarvis notes lasting facts about your life: people, preferences, routines, plans. Everything learned is listed below.')}
+        ${row('Learn your habits', tgl('pref', A.habits, 'Learn habits', 'voice.ai.habits'), 'Keeps a private log of modes and device changes on this phone (60 days) and finds your routines.')}
+        ${row('Suggest routines', tgl('pref', A.suggest, 'Suggest routines', 'voice.ai.suggest'), 'At the time you usually switch to a mode, Jarvis offers to do it. Once a day per mode.')}</div>
+
+      <div class="group"><div class="gt">About you</div>
+        <label class="field"><span>Profile</span><textarea data-in="mem-profile" rows="4" placeholder="Who you are, what you do, your routine, what matters to you. Jarvis always keeps this in mind.">${esc(M.profile)}</textarea></label>
+        <label class="field"><span>Teach Jarvis</span><textarea data-in="_teach" rows="3" placeholder="Paste or type anything about your life: people, routines, preferences, plans. Jarvis picks out what is worth remembering."></textarea></label>
+        <div class="btnrow"><button class="btn" data-a="mem-teach">Learn from this</button></div>${resDiv('teach')}</div>
+
+      <div class="group"><div class="gt">People · ${M.people.length}</div>
+        ${M.people.length ? `<div class="box list">${M.people.map(p => `<div class="conn"><div><div class="nm">${esc(p.name)}${p.rel ? ` <span class="dim">· ${esc(p.rel)}</span>` : ''}</div>${p.notes ? `<div class="ds">${esc(p.notes)}</div>` : ''}</div><button class="mini" data-a="mem-person-del" data-k="${p.id}" aria-label="Forget ${esc(p.name)}">✕</button></div>`).join('')}</div>`
+          : '<p class="note">Nobody yet. Mention people naturally (“my sister Riya is visiting Sunday”) or say “remember that Arjun is my manager”.</p>'}</div>
+
+      <div class="group"><div class="gt">What Jarvis knows · ${M.facts.length}</div>
+        ${facts.length ? `<div class="box list">${facts.map(f => `<div class="conn"><div><div class="nm">${esc(f.text)}</div><div class="ds">${TAGS[f.tag] || 'Note'} · ${f.src === 'learned' ? 'learned' : 'you said'} · ${Date.now() - f.at < 60e3 ? 'just now' : ago(f.at) + ' ago'}</div></div><button class="mini" data-a="mem-fact-del" data-k="${f.id}" aria-label="Forget">✕</button></div>`).join('')}</div>`
+          : '<p class="note">Nothing yet. Say “remember that I take my coffee black”, or just talk: Jarvis learns as you go.</p>'}
+        ${M.facts.length || M.people.length ? `<div class="btnrow"><button class="btn danger" data-a="mem-clear">${c === 'mem' ? 'Tap again to forget everything' : 'Forget everything'}</button></div>` : ''}</div>
+
+      <div class="group"><div class="gt">Habits</div>
+        ${habits.length ? `<div class="box">${habits.map(h => `<div class="conn"><div class="nm">${esc(h)}</div></div>`).join('')}</div>` : `<p class="note">${A.habits ? 'Patterns show up after a week or two of normal use.' : 'Turned off.'}</p>`}
+        <p class="note">${M.log.length} ${M.log.length === 1 ? 'action' : 'actions'} logged on this phone.</p>
+        ${M.log.length ? `<div class="btnrow"><button class="btn" data-a="log-clear">${c === 'log' ? 'Tap again to clear' : 'Clear activity log'}</button></div>` : ''}</div>
+
+      <div class="group"><div class="gt">Conversation</div>
+        <p class="note">${M.chat.length ? `${Math.ceil(M.chat.length / 2)} ${Math.ceil(M.chat.length / 2) === 1 ? 'exchange' : 'exchanges'} kept on this phone; the last ${Math.ceil(CHAT_SEND / 2)} are sent with each question so follow-ups make sense.` : 'Nothing yet.'}</p>
+        ${M.chat.length ? `<div class="btnrow"><button class="btn" data-a="chat-clear">Start a fresh conversation</button></div>` : ''}</div>`;
   },
   auto() {
     const P = cfg.proactive;
@@ -317,7 +362,12 @@ const SEC = {
   about() {
     const names = { wled: 'LED strip', hyp: 'Screen sync', bulb: 'Bulb', hub: 'PC hub', mon: 'Monitor', tv: 'Projector', cal: 'Calendar', wx: 'Weather' };
     return `<div class="group"><div class="gt">Connections</div><div class="box">${Object.entries(names).map(([k, n]) => { const h = Health[k]; return `<div class="conn"><span class="dot ${h ? dotFor(h.state) : ''}"></span><div><div class="nm">${n}</div><div class="ds">${h ? (h.state === 'ok' ? 'Working · checked ' + ago(h.at) + ' ago' : esc(h.msg)) : 'Not checked yet'}</div></div></div>`; }).join('')}</div></div>
-      <div class="group"><div class="gt">Desk panel 2.1</div><p class="note">${IS_APP ? 'Installed app' : RELAY ? 'Running in a browser from the PC hub' : 'Preview'}${PL.WizUdp ? ' · direct bulb control' : ''}</p>
+      <div class="group"><div class="gt">Diagnostics</div>
+        <p class="note">If the app ever closes by itself, this shows why (from Android’s own records), so it can be fixed instead of guessed at.${Voice.piperOff ? ' Piper is paused for now after stopping twice; the next voice is used.' : ''}</p>
+        ${sheet.diag ? `<textarea class="diag" readonly rows="10">${esc(sheet.diag)}</textarea>
+          <div class="btnrow"><button class="btn pri" data-a="diag-copy">Copy report</button><button class="btn" data-a="diag-clear">Clear</button></div>`
+          : `<div class="btnrow"><button class="btn" data-a="diag-load">Show report</button></div>`}${resDiv('diag')}</div>
+      <div class="group"><div class="gt">Desk panel 3.0</div><p class="note">${IS_APP ? 'Installed app' : RELAY ? 'Running in a browser from the PC hub' : 'Preview'}${PL.WizUdp ? ' · direct bulb control' : ''}</p>
         <div class="btnrow"><button class="btn danger" data-a="reset">${sheet.confirm === 'reset' ? 'Tap again to reset everything' : 'Reset all settings'}</button></div></div>`;
   }
 };
@@ -494,9 +544,15 @@ const A = {
 
   'voice-wake': () => { cfg.voice.wake = !cfg.voice.wake; Store.save(); return cfg.voice.wake ? Wake.start() : Wake.stop(); },
   'ai-test': async () => {
-    if (!Brain.configured()) return setRes('ai', cfg.voice.ai.provider === 'openai' ? 'Add the server address first.' : 'Paste a key first.', 'err');
+    const P = cfg.voice.ai.provider;
+    if (!Brain.configured()) return setRes('ai', P === 'custom' ? 'Add the server address first.' : 'Paste a key first.', 'err');
     setRes('ai', 'Asking ' + Brain.label() + '…');
-    try { const r = cfg.voice.ai.provider === 'openai' ? await Brain.openai('Reply with just the word ready.') : await Brain.gemini('Reply with just the word ready.'); setRes('ai', /ready/i.test(r || '') ? Brain.label() + ' is working.' : 'It answered: ' + r, /ready/i.test(r || '') ? 'ok' : 'err'); }
+    const t0 = Date.now();
+    try {
+      const r = P === 'gemini' ? await Brain.gemini('Reply with just the word ready.') : await Brain.openai('Reply with just the word ready.');
+      const ms = ((Date.now() - t0) / 1000).toFixed(1);
+      setRes('ai', /ready/i.test(r || '') ? `${Brain.label()} · ${brainModel()} is working (${ms} s).` : 'It answered: ' + r, /ready/i.test(r || '') ? 'ok' : 'err');
+    }
     catch (e) { setRes('ai', explain(e), 'err'); }
   },
   'cal-device': async () => {
@@ -528,8 +584,38 @@ const A = {
   },
   'piper-use': el => { cfg.voice.tts.piper = el.dataset.k; Store.save(); PL.DeskVoice && PL.DeskVoice.preload({ name: el.dataset.k }).catch(() => {}); },
   'piper-del': async el => { await PL.DeskVoice.remove({ name: el.dataset.k }).catch(() => {}); await Voice.refresh(); },
-  'ai-provider': el => { cfg.voice.ai.provider = el.dataset.k; Store.save(); },
-  'mem-del': el => { cfg.voice.memory.splice(+el.dataset.k, 1); Store.save(); },
+  'ai-provider': el => { cfg.voice.ai.provider = el.dataset.k; sheet.res.ai = null; Store.save(); },
+  'ai-model': el => { const [k, v] = el.dataset.k.split('|'); cfg.voice.ai[k] = v; Store.save(); },
+  'ai-persona': el => { cfg.voice.ai.persona = el.dataset.k; Store.save(); },
+  'mem-fact-del': el => { Mem.data.facts = Mem.data.facts.filter(f => f.id !== el.dataset.k); Mem.save(); },
+  'mem-person-del': el => { Mem.data.people = Mem.data.people.filter(p => p.id !== el.dataset.k); Mem.save(); },
+  'mem-clear': () => { if (sheet.confirm !== 'mem') { sheet.confirm = 'mem'; return; } sheet.confirm = null; Mem.data.facts = []; Mem.data.people = []; Mem.save(); toast('Forgotten'); },
+  'log-clear': () => { if (sheet.confirm !== 'log') { sheet.confirm = 'log'; return; } sheet.confirm = null; Mem.reset('log'); },
+  'chat-clear': () => { Brain.forgetChat(); toast('Fresh conversation'); },
+  'mem-teach': async () => {
+    const t = ($('#panel [data-in="_teach"]')?.value || '').trim();
+    if (t.length < 10) return setRes('teach', 'Write a little more first.', 'err');
+    if (!Brain.configured()) { let n = 0; t.split(/(?<=[.!?])\s+|\n+/).forEach(x => Memory.addFact(x, 'other', 'said') && n++); return setRes('teach', n ? `Saved ${n} notes as written. Connect a brain to have Jarvis sort them.` : 'Nothing new.', n ? 'ok' : ''); }
+    setRes('teach', 'Reading…');
+    try { const n = await Learn.extract(t.slice(0, 12000), 'said'); setRes('teach', n ? `Learned ${n} new ${n === 1 ? 'thing' : 'things'}.` : 'Nothing new in that.', 'ok'); const ta = $('#panel [data-in="_teach"]'); if (ta && n) ta.value = ''; }
+    catch (e) { setRes('teach', explain(e), 'err'); }
+  },
+  'pf-add': async () => {
+    const s = fv('_pfS').toUpperCase(), q = parseFloat(fv('_pfQ')), a = parseFloat(fv('_pfA'));
+    if (!s || !(q > 0)) return setRes('pf', 'Enter a symbol and the number of shares.', 'err');
+    setRes('pf', 'Checking ' + s + '…');
+    try {
+      const r = await runTool('edit_portfolio', { action: Portfolio.holdings().some(h => h.s === s) ? 'update' : 'add', symbol: s, quantity: q, avg_price: a > 0 ? a : undefined });
+      if (r.error) return setRes('pf', r.error, 'err');
+      setRes('pf', `Added ${r.name || s} · now ${fmtNum(r.price)} ${r.currency}`, 'ok');
+      ['_pfS', '_pfQ', '_pfA'].forEach(k => { const el = $(`#panel [data-f="${k}"]`); if (el) el.value = ''; });
+      Portfolio.load().then(renderAll);
+    } catch (e) { setRes('pf', explain(e), 'err'); }
+  },
+  'pf-del': el => { cfg.portfolio.holdings.splice(+el.dataset.k, 1); Store.save(); },
+  'diag-load': async () => { sheet.diag = await diagReport(); },
+  'diag-copy': () => { copyText(sheet.diag || '').then(ok => setRes('diag', ok ? 'Copied. Paste it into the chat with Claude.' : 'Select the text above and copy it.', ok ? 'ok' : '')); },
+  'diag-clear': async () => { try { if (PL.DeskSystem && PL.DeskSystem.clearDiagnostics) await PL.DeskSystem.clearDiagnostics(); } catch (e) {} Voice.piperCrashes = []; sheet.diag = null; toast('Cleared'); },
   'meet-min': el => { cfg.proactive.meetMin = +el.dataset.k; Store.save(); },
   'wake-phrase': el => { cfg.voice.phrase = el.dataset.k; Store.save(); return Wake.reload(); },
   'cal-pick': el => { cfg.calendar.calId = +el.dataset.k; Store.save(); },
@@ -595,7 +681,7 @@ const A = {
   'sym-custom': async () => { const s = fv('_symS').toUpperCase(); if (!s) return; setRes('sym', 'Checking ' + s + '…'); try { const msg = await Markets.test(s); cfg.markets.symbols.push({ s, n: fv('_symN') || s }); Store.save(); setRes('sym', 'Added · ' + msg, 'ok'); Markets.load().then(renderAll); } catch (e) { setRes('sym', 'Could not find ' + s + '. ' + explain(e), 'err'); } },
   'sym-del': el => { cfg.markets.symbols.splice(+el.dataset.k, 1); Store.save(); }
 };
-const NO_RENDER = new Set(['ai-test', 'tts-hear', 'tts-prep', 'tts-sys', 'home', 'test', 'wx-search', 'wiz-find', 'mon-list', 'tv-pair', 'tv-pair-finish', 'discover', 'close', 'back', 'sheet', 'clock', 'today', 'voice', 'sym-custom', 'details', 'settings-sec']);
+const NO_RENDER = new Set(['ai-test', 'mem-teach', 'diag-copy', 'tts-hear', 'tts-prep', 'tts-sys', 'home', 'test', 'wx-search', 'wiz-find', 'mon-list', 'tv-pair', 'tv-pair-finish', 'discover', 'close', 'back', 'sheet', 'clock', 'today', 'voice', 'sym-custom', 'details', 'settings-sec']);
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]'); if (!el || el.disabled) return;
   const a = el.dataset.a;
@@ -620,6 +706,7 @@ document.addEventListener('input', e => {
   }
   if (k === 'fxq') { sheet.arg = { ...(sheet.arg || {}), q: t.value }; const pos = t.selectionStart; renderSheet(true); const inp = $('#panel [data-in="fxq"]'); inp.focus(); inp.setSelectionRange(pos, pos); }
   if (k === 'mode-name') { const m = modeById(t.dataset.k); m.name = t.value; Store.save(); }
+  if (k === 'mem-profile') { Mem.data.profile = t.value.slice(0, 2000); Mem.save(); }
 });
 document.addEventListener('change', e => {
   const t = e.target, f = t.dataset.f, k = t.dataset.in;
@@ -648,3 +735,25 @@ document.addEventListener('submit', e => {
   const inp = f.querySelector('input'), v = inp.value.trim(); if (!v) return;
   Assist.taskAdd(v); inp.value = ''; renderToday(); f.ownerDocument.querySelector('.taskadd input').focus();
 });
+
+/* ================= Diagnostics ================= */
+async function diagReport() {
+  const lines = [`Desk panel 3.0 · ${new Date().toISOString()}`, `Voice: ${Voice.current()}${Voice.piperOff ? ' (Piper paused after crashes)' : ''} · brain: ${Brain.configured() ? Brain.label() + ' ' + brainModel() : 'none'}`];
+  if (!PL.DeskSystem || !PL.DeskSystem.diagnostics) { lines.push('Native diagnostics are available in the installed app.'); return lines.join('\n'); }
+  try {
+    const d = await PL.DeskSystem.diagnostics();
+    lines.push(`Android ${d.sdk} · ${d.device || ''}`);
+    const ex = (d.exits || []).slice(0, 8);
+    lines.push('', ex.length ? 'Recent exits (newest first):' : 'No recent exits recorded by Android.');
+    for (const e of ex) lines.push(`- ${new Date(e.time).toLocaleString('en-GB')} · ${e.process} · ${e.reason}${e.description ? ' · ' + e.description : ''}${e.status ? ' · status ' + e.status : ''}${e.pssKb ? ' · ' + Math.round(e.pssKb / 1024) + ' MB' : ''}${e.trace ? '\n    ' + e.trace.slice(0, 1500).replace(/\n/g, '\n    ') : ''}`);
+    if (d.javaCrash) lines.push('', 'App crash:', d.javaCrash.slice(0, 2500));
+    if (d.voiceJavaCrash) lines.push('', 'Voice process crash:', d.voiceJavaCrash.slice(0, 2500));
+    if (d.webviewGone) lines.push('', 'Page renderer stopped:', d.webviewGone.slice(0, 800));
+    if (d.voiceBreadcrumb) lines.push('', 'Last voice step: ' + d.voiceBreadcrumb.slice(0, 400));
+  } catch (e) { lines.push('Could not read diagnostics: ' + explain(e)); }
+  return lines.join('\n');
+}
+async function copyText(t) {
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(t); return true; } } catch (e) {}
+  try { const ta = $('#panel textarea.diag'); if (!ta) return false; ta.removeAttribute('readonly'); ta.select(); const ok = document.execCommand('copy'); ta.setAttribute('readonly', ''); return ok; } catch (e) { return false; }
+}

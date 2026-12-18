@@ -302,7 +302,7 @@ const Cal = {
   url: u => String(u || cfg.calendar.ics).trim().replace(/^webcal:/, 'https:'),
   range() { const from = new Date(); from.setHours(0, 0, 0, 0); const to = new Date(from); to.setDate(to.getDate() + 8); return [from, to]; },
   /* Events added by voice when the phone calendar is not connected are kept on the panel. */
-  local() { const n = Date.now() - 864e5; return (cfg.localEvents || []).filter(e => e.end > n).map(e => ({ title: e.title, start: new Date(e.start), end: new Date(e.end), local: true })); },
+  local() { const n = Date.now() - 864e5; return (cfg.localEvents || []).filter(e => e.end > n).map(e => ({ title: e.title, start: new Date(e.start), end: new Date(e.end), where: e.where, local: true })); },
   mergeLocal() { L.cal.events = [...L.cal.events.filter(e => !e.local), ...this.local()].sort((a, b) => a.start - b.start); },
   async load() {
     if (cfg.demo) return;
@@ -310,7 +310,7 @@ const Cal = {
     if (cfg.calendar.device && phoneCal()) {
       try {
         const r = await PL.DeskSystem.listEvents({ from: +from, to: +to });
-        L.cal = { events: (r.events || []).filter(e => !e.allDay).map(e => ({ title: e.title, start: new Date(e.start), end: new Date(e.end), where: e.location })), err: '' };
+        L.cal = { events: (r.events || []).filter(e => !e.allDay).map(e => ({ id: e.id, title: e.title, start: new Date(e.start), end: new Date(e.end), where: e.location })), err: '' };
         this.mergeLocal(); healthOk('cal');
       } catch (e) { L.cal.err = explain(e); healthFail('cal', e); this.mergeLocal(); }
       return;
@@ -318,6 +318,7 @@ const Cal = {
     if (!cfg.calendar.ics) { this.mergeLocal(); return; }
     try {
       const txt = await http(this.url(), { text: true, timeout: 12000 });
+      this.raw = txt;
       L.cal = { events: expandEvents(parseICS(txt), from, to).filter(e => !e.allDay), err: '' };
       this.mergeLocal(); healthOk('cal');
     } catch (e) { L.cal.err = explain(e); healthFail('cal', e); this.mergeLocal(); }
@@ -336,14 +337,15 @@ const WX = {
     if (cfg.demo || cfg.weather.lat == null) return;
     try {
       const w = cfg.weather;
-      const u = `https://api.open-meteo.com/v1/forecast?latitude=${w.lat}&longitude=${w.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code&hourly=temperature_2m,precipitation_probability,weather_code&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max&timezone=auto&forecast_days=2`;
+      const u = `https://api.open-meteo.com/v1/forecast?latitude=${w.lat}&longitude=${w.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code&hourly=temperature_2m,precipitation_probability,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max&timezone=auto&forecast_days=2`;
       const j = await http(u, { timeout: 9000 });
       const nowIso = Date.now();
       const hrs = j.hourly.time.map((t, i) => ({ t: new Date(t).getTime(), temp: Math.round(j.hourly.temperature_2m[i]), rain: j.hourly.precipitation_probability[i], code: j.hourly.weather_code[i] })).filter(h => h.t > nowIso - 30 * 60e3).slice(0, 8);
       L.wx = {
         t: Math.round(j.current.temperature_2m), feels: Math.round(j.current.apparent_temperature), hum: j.current.relative_humidity_2m, code: j.current.weather_code,
         hi: Math.round(j.daily.temperature_2m_max[0]), lo: Math.round(j.daily.temperature_2m_min[0]), rain: j.daily.precipitation_probability_max[0],
-        sunrise: new Date(j.daily.sunrise[0]).getTime(), sunset: new Date(j.daily.sunset[0]).getTime(), hours: hrs, name: w.name
+        sunrise: new Date(j.daily.sunrise[0]).getTime(), sunset: new Date(j.daily.sunset[0]).getTime(), hours: hrs, name: w.name,
+        tomorrow: j.daily.temperature_2m_max[1] != null ? { high_c: Math.round(j.daily.temperature_2m_max[1]), low_c: Math.round(j.daily.temperature_2m_min[1]), rain_chance: j.daily.precipitation_probability_max[1], sky: j.daily.weather_code ? WX.words(j.daily.weather_code[1]) : undefined } : null
       };
       healthOk('wx');
     } catch (e) { healthFail('wx', e); }
@@ -419,7 +421,7 @@ async function applyAfterSync(patch) {
 }
 
 const Act = {
-  ledPower(on) { Wled.set({ on }); L.mode = null; },
+  ledPower(on) { Wled.set({ on }); L.mode = null; typeof Habit !== 'undefined' && Habit.log('strip', on ? 'on' : 'off'); },
   ledBri(p, final) {
     const b = Math.max(1, to255(p));
     mergeWled(L.wled.state, { bri: b, on: p > 0 });
@@ -428,7 +430,7 @@ const Act = {
   },
   async ledMode(m) {
     L.mode = null;
-    if (m === 'sync') { await Hyp.setSync(true); Wled.set({ on: true, lor: 0 }); return; }
+    if (m === 'sync') { await Hyp.setSync(true); Wled.set({ on: true, lor: 0 }); typeof Habit !== 'undefined' && Habit.log('strip', 'sync'); return; }
     const fx = m === 'color' ? 0 : (L.wled.lastFx || Math.max(0, fxIndex('Aurora')) || 2);
     await applyAfterSync({ on: true, lor: 1, ...allSegs({ fx }) });
   },
@@ -447,7 +449,7 @@ const Act = {
     const patch = allSegs({ col }); mergeWled(L.wled.state, patch);
     final ? Wled.set(patch) : throttle('ww', () => Wled.set(patch), 160);
   },
-  async ledFx(i) { if (i > 0) L.wled.lastFx = i; await applyAfterSync({ on: true, lor: 1, ...allSegs({ fx: i }) }); L.mode = null; },
+  async ledFx(i) { if (i > 0) L.wled.lastFx = i; typeof Habit !== 'undefined' && Habit.log('strip', 'fx:' + fxName(i)); await applyAfterSync({ on: true, lor: 1, ...allSegs({ fx: i }) }); L.mode = null; },
   ledPal(i) { Wled.set(allSegs({ pal: i })); },
   ledSx(p, final) { const patch = allSegs({ sx: to255(p) }); mergeWled(L.wled.state, patch); final ? Wled.set(patch) : throttle('sx', () => Wled.set(patch)); },
   ledIx(p, final) { const patch = allSegs({ ix: to255(p) }); mergeWled(L.wled.state, patch); final ? Wled.set(patch) : throttle('ix', () => Wled.set(patch)); },
@@ -461,24 +463,24 @@ const Act = {
     L.mode = null;
   },
 
-  bulbPower(on) { L.bulb.on = on; Wiz.set({ state: on }); L.mode = null; },
+  bulbPower(on) { L.bulb.on = on; Wiz.set({ state: on }); L.mode = null; typeof Habit !== 'undefined' && Habit.log('bulb', on ? 'on' : 'off'); },
   bulbBri(p, final) {
     const v = clamp(Math.round(p), 0, 100); L.bulb.bri = Math.max(10, v); L.bulb.on = v > 0; L.mode = null;
     const send = () => Wiz.set(L.bulb.on ? { state: true, dimming: L.bulb.bri } : { state: false });
     final ? send() : throttle('bb', send, 220);
   },
-  bulbK(k, final) { Object.assign(L.bulb, { k, rgb: null, scene: 0, on: true }); L.mode = null; const send = () => Wiz.set({ state: true, temp: L.bulb.k, dimming: L.bulb.bri }); final ? send() : throttle('bk', send, 220); },
+  bulbK(k, final) { Object.assign(L.bulb, { k, rgb: null, scene: 0, on: true }); L.mode = null; if (final) typeof Habit !== 'undefined' && Habit.log('bulb', 'k' + Math.round(k / 100) * 100); const send = () => Wiz.set({ state: true, temp: L.bulb.k, dimming: L.bulb.bri }); final ? send() : throttle('bk', send, 220); },
   bulbRgb(rgb, final) { Object.assign(L.bulb, { rgb, scene: 0, on: true }); L.mode = null; const send = () => { const [r, g, b] = L.bulb.rgb; Wiz.set({ state: true, r, g, b, dimming: L.bulb.bri }); }; final ? send() : throttle('br', send, 220); },
   bulbScene(id) { Object.assign(L.bulb, { scene: id, rgb: null, on: true }); L.mode = null; Wiz.set({ state: true, sceneId: id, dimming: L.bulb.bri, speed: L.bulb.speed }); },
   bulbSpeed(p, final) { L.bulb.speed = clamp(Math.round(10 + p * 1.9), 10, 200); if (final && L.bulb.scene) Wiz.set({ state: true, sceneId: L.bulb.scene, speed: L.bulb.speed }); },
 
-  monBri(p, final) { L.mon.bri = p; L.mode = null; final ? Mon.set(p) : throttle('mb', () => Mon.set(L.mon.bri), 350); },
+  monBri(p, final) { L.mon.bri = p; L.mode = null; if (final) typeof Habit !== 'undefined' && Habit.log('mon', Math.round(p / 10) * 10); final ? Mon.set(p) : throttle('mb', () => Mon.set(L.mon.bri), 350); },
   tvVol(p, final) { L.tv.vol = p; final ? TV.vol(p) : throttle('tv', () => TV.vol(L.tv.vol), 300); },
   tvMedia(a) { if (a === 'play' || a === 'pause') { L.tv.pos = tvPos(); L.tv.at = Date.now(); L.tv.playing = a === 'play'; } TV.media(a); },
   tvKey(k) { TV.key(k); },
   tvStandby() { TV.standby(); if (cfg.demo) L.tv.online = false; },
 
-  timerStart() { const T = L.timer; if (T.left <= 0) T.left = T.dur; T.end = Date.now() + T.left * 1000; T.running = true; },
+  timerStart() { const T = L.timer; if (T.left <= 0) T.left = T.dur; if (T.left >= T.dur) typeof Habit !== 'undefined' && Habit.log('timer', Math.round(T.dur / 60)); T.end = Date.now() + T.left * 1000; T.running = true; },
   timerPause() { const T = L.timer; T.left = Math.max(0, (T.end - Date.now()) / 1000); T.running = false; },
   timerReset() { const T = L.timer; T.running = false; if (T.label) { T.label = ''; T.dur = (cfg.prefs.focus || 25) * 60; } T.left = T.dur; },
   timerSet(min) { const T = L.timer; T.label = ''; T.dur = min * 60; if (!T.running) T.left = T.dur; cfg.prefs.focus = min; Store.save(); },
@@ -510,11 +512,12 @@ async function applyMode(m) {
   if (m.monitor.act === 'set' && Mon.configured()) jobs.push(Mon.set(m.monitor.bri));
   // Projector
   if (m.proj.act === 'off' && L.tv.online) jobs.push(TV.standby());
-  if (m.proj.act === 'on' && !L.tv.online && TV.configured()) jobs.push(TV.wake());
+  if (m.proj.act === 'on' && !L.tv.online && TV.configured()) { jobs.push(TV.wake()); typeof Habit !== 'undefined' && Habit.log('proj', 'on'); }
   if (m.proj.act === 'volume' && L.tv.online) jobs.push(TV.vol(m.proj.vol));
   // Timer
   if (m.timer && !L.timer.running) { Act.timerReset(); Act.timerStart(); }
   L.mode = m.id;
+  typeof Habit !== 'undefined' && Habit.log('mode', m.id);
   await Promise.allSettled(jobs);
 }
 
