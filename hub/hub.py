@@ -89,23 +89,30 @@ def _monitor(index):
 
 
 def monitor_read(index=None, max_age=20):
+    """A DDC call can hang for many seconds. A read is only a cache refresh, so never queue behind one:
+    waiting here fills the thread pool with blocked workers until the hub answers nothing at all."""
     index = CFG["monitor_index"] if index is None else index
     if time.time() - _mon["at"] < max_age:
         return _mon
-    with _mon_lock:
-        try:
-            with _monitor(index) as m:
-                _mon.update(ok=True, bri=int(m.get_luminance()), error="")
-        except Exception as e:
-            log.warning("monitor read failed: %s", e)
-            _mon.update(ok=False, error=str(e) if "DDC" in str(e) or "monitorcontrol" in str(e) else DDC_HELP)
+    if not _mon_lock.acquire(blocking=False):
+        return _mon                                   # someone is already talking to the monitor
+    try:
+        with _monitor(index) as m:
+            _mon.update(ok=True, bri=int(m.get_luminance()), error="")
+    except Exception as e:
+        log.warning("monitor read failed: %s", e)
+        _mon.update(ok=False, error=str(e) if "DDC" in str(e) or "monitorcontrol" in str(e) else DDC_HELP)
+    finally:
         _mon["at"] = time.time()
+        _mon_lock.release()
     return _mon
 
 
 def monitor_write(bri, index=None):
     index = CFG["monitor_index"] if index is None else index
-    with _mon_lock:
+    if not _mon_lock.acquire(timeout=8):              # fail fast instead of stacking up behind a stuck call
+        raise RuntimeError("The monitor is busy with another request. Try again in a moment.")
+    try:
         last_err = None
         for _ in range(2):  # DDC is occasionally flaky; one retry fixes most hiccups
             try:
@@ -117,6 +124,8 @@ def monitor_write(bri, index=None):
                 last_err = e
                 time.sleep(0.15)
         raise RuntimeError(f"{DDC_HELP} ({last_err})")
+    finally:
+        _mon_lock.release()
 
 
 def monitor_list():
@@ -320,7 +329,14 @@ async def health():
 
 @app.get("/state")
 async def state():
-    mon, tv = await asyncio.gather(asyncio.to_thread(monitor_read), asyncio.to_thread(cast_state))
+    # Neither the monitor nor the projector may hold up this reply: the panel reads it every few seconds,
+    # and a slow answer here is what makes the whole hub look unreachable on the phone.
+    async def guarded(fn, fallback, secs=6):
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(fn), secs)
+        except Exception:
+            return fallback
+    mon, tv = await asyncio.gather(guarded(monitor_read, _mon), guarded(cast_state, {"ok": True, "online": False, "paired": CERT.exists()}))
     return {
         "features": {"monitor": mon["ok"], "tv": bool(CFG.get("tv_ip"))},
         "monitor": {"ok": mon["ok"], "bri": mon["bri"], "error": mon["error"]},
