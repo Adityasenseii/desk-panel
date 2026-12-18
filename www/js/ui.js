@@ -413,6 +413,9 @@ if (PL.App) PL.App.addListener('backButton', () => { if ($('#voice').classList.c
   if (cfg.demo) demoInit();
   showClock();
   refresh(true);
+  /* Right after the phone boots, Wi-Fi comes up late. For the first two minutes keep trying every 5 seconds
+     instead of backing off, so every device connects the moment the network is there. */
+  { let n = 0; const t = setInterval(() => { healthRetryNow(); if (++n >= 24) clearInterval(t); }, 5000); }
   setTimeout(loop, 4000);
   if (Wake.wanted()) setTimeout(() => Wake.start(), 1500);
   if (document.fonts) document.fonts.ready.then(fitClock);

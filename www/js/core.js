@@ -90,12 +90,22 @@ function deepMerge(a, b) {
   return a;
 }
 const Store = {
+  /* Saving is only allowed once the stored settings were read cleanly. A read that fails (the phone has
+     just booted and storage is not ready yet) must never lead to empty defaults overwriting the real settings. */
+  ready: false,
   async load() {
-    let raw = null;
-    try { raw = PL.Preferences ? (await PL.Preferences.get({ key: 'cfg' })).value : localStorage.getItem('deskpanel.cfg'); } catch (e) {}
-    if (!raw) return false;
+    let a = null, aErr = false;
+    for (let i = 0; i < 4; i++) {                    // storage can be briefly unavailable right after boot
+      try { a = PL.Preferences ? (await PL.Preferences.get({ key: 'cfg' })).value : null; aErr = false; break; }
+      catch (e) { aErr = true; await sleepMs(400); }
+    }
+    let b = null; try { b = localStorage.getItem('deskpanel.cfg'); } catch (e) {}   // second copy, written on every save
+    this.ready = !aErr;
+    const parse = r => { try { return r ? JSON.parse(r) : null; } catch (e) { return null; } };
+    const pick = [parse(a), parse(b)].filter(Boolean).sort((x, y) => (y._at || 0) - (x._at || 0))[0];   // newest copy wins
+    if (!pick) return false;
     try {
-      const saved = JSON.parse(raw);
+      const saved = pick;
       if (!saved.v || saved.v < 2) {               // migrate settings from the first version
         delete saved.prefs; delete saved.fav; saved.v = 2;
       }
@@ -115,8 +125,10 @@ const Store = {
   save() {                                          // debounced, so sliders and typing do not hammer storage
     clearTimeout(this._t);
     this._t = setTimeout(async () => {
+      cfg._at = Date.now();
       const raw = JSON.stringify(cfg);
-      try { PL.Preferences ? await PL.Preferences.set({ key: 'cfg', value: raw }) : localStorage.setItem('deskpanel.cfg', raw); } catch (e) {}
+      try { localStorage.setItem('deskpanel.cfg', raw); } catch (e) {}
+      if (PL.Preferences && this.ready) { try { await PL.Preferences.set({ key: 'cfg', value: raw }); } catch (e) {} }
     }, 250);
   }
 };
