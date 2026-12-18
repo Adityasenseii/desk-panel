@@ -206,13 +206,13 @@ const rulesPath = path.join(root, 'android/app/proguard-rules.pro');
 const existingRules = fs.existsSync(rulesPath) ? fs.readFileSync(rulesPath, 'utf8') : '';
 if (!existingRules.includes('com.k2fsa.sherpa.onnx')) fs.writeFileSync(rulesPath, existingRules + keepRules);
 g = fs.readFileSync(gradlePath, 'utf8');
-if (!g.includes('deskpanel-proguard')) {                 // make sure the release build actually reads them
+if (!g.includes('proguard-rules.pro')) {                 // only if the release build does not read them already
   g += `
 // deskpanel-proguard
 android {
     buildTypes {
         release {
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }
