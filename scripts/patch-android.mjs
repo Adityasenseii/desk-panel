@@ -19,6 +19,10 @@ for (const perm of ['android.permission.RECORD_AUDIO', 'android.permission.MODIF
 if (!m.includes('android.speech.RecognitionService')) {
   m = m.replace('</manifest>', '    <queries>\n        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n    </queries>\n</manifest>');
 }
+// Piper speaks from a process of its own, so a fault in the native voice engine can never close the app.
+if (!m.includes('.VoiceService')) {
+  m = m.replace('</application>', '        <service android:name=".VoiceService" android:process=":voice" android:exported="false" />\n    </application>');
+}
 fs.writeFileSync(manifestPath, m);
 
 // 2. MainActivity: immersive full screen and keep the screen on.
@@ -30,18 +34,55 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.view.WindowManager;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebView;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends BridgeActivity {
+    private static boolean crashNotesOn = false;
+    private static final long[] reloads = new long[3];
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(WizUdpPlugin.class);
         registerPlugin(DeskSystemPlugin.class);
         registerPlugin(DeskVoicePlugin.class);
         super.onCreate(savedInstanceState);
+        // A crash in Java code: keep its stack trace, so Settings › About can show what happened.
+        if (!crashNotesOn) {
+            crashNotesOn = true;
+            final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+            Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+                StringWriter w = new StringWriter(); e.printStackTrace(new PrintWriter(w));
+                note("crash-java.txt", "time=" + System.currentTimeMillis() + "\\nthread=" + t.getName() + "\\n" + w);
+                if (prev != null) prev.uncaughtException(t, e);
+            });
+        }
+        // If the WebView's page process dies, Android closes the whole app unless someone handles it.
+        // Reload instead; the page puts you back on the screen you were on. Stop after 3 tries in a minute.
+        getBridge().addWebViewListener(new WebViewListener() {
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                note("crash-webview.txt", "time=" + System.currentTimeMillis() + "\\n" + (detail != null && detail.didCrash() ? "The page process crashed." : "Android stopped the page process to free memory."));
+                long now = System.currentTimeMillis();
+                int recent = 0;
+                for (long t : reloads) if (now - t < 60000) recent++;
+                if (recent >= reloads.length) { finish(); return true; }
+                System.arraycopy(reloads, 1, reloads, 0, reloads.length - 1);
+                reloads[reloads.length - 1] = now;
+                runOnUiThread(() -> recreate());
+                return true;
+            }
+        });
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
         getWindow().setStatusBarColor(Color.BLACK);
@@ -67,6 +108,10 @@ public class MainActivity extends BridgeActivity {
         if (hasFocus) hideSystemBars();
     }
 
+    private void note(String name, String text) {
+        try (FileOutputStream o = new FileOutputStream(new File(getFilesDir(), name))) { o.write(text.getBytes(StandardCharsets.UTF_8)); } catch (Throwable ignored) {}
+    }
+
     private void hideSystemBars() {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().getDecorView().setPadding(0, 0, 0, 0);
@@ -78,7 +123,7 @@ public class MainActivity extends BridgeActivity {
 `);
 
 // 2b. Local plugins: WiZ bulbs (UDP on the home network); phone calendar, alarms and timers.
-for (const f of ['WizUdpPlugin.java', 'DeskSystemPlugin.java', 'DeskVoicePlugin.java']) {
+for (const f of ['WizUdpPlugin.java', 'DeskSystemPlugin.java', 'DeskVoicePlugin.java', 'VoiceService.java']) {
   fs.writeFileSync(path.join(pkgDir, f), fs.readFileSync(path.join(root, 'scripts/android', f), 'utf8').replace('__PACKAGE__', appId));
 }
 

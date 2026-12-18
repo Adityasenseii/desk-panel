@@ -1,10 +1,16 @@
 package __PACKAGE__;
 
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
-import android.media.AudioAttributes;
-import android.media.AudioFormat;
-import android.media.AudioTrack;
+import android.content.ServiceConnection;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Message;
+import android.os.Messenger;
+import android.os.RemoteException;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
@@ -15,10 +21,6 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import com.k2fsa.sherpa.onnx.OfflineTts;
-import com.k2fsa.sherpa.onnx.OfflineTtsConfig;
-import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig;
-import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig;
 
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
@@ -31,44 +33,105 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-
-import kotlin.jvm.functions.Function1;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Jarvis's voice on the phone.
- *  - Piper voices run inside the app with sherpa-onnx (offline, free). A voice is downloaded once
- *    from the sherpa-onnx model releases and kept in the app's storage.
- *  - The phone's own text-to-speech engine is the last fallback, and any installed engine can be chosen.
- * Speech is streamed sentence by sentence, so long answers start playing almost at once.
+ *  - Piper voices are downloaded here, and spoken by VoiceService, which runs in a separate process so a fault
+ *    in the native voice engine can never close the panel. If that process dies, every waiting call is
+ *    rejected with the code VOICE_CRASHED and the web layer falls back to another voice.
+ *  - The phone's own text-to-speech is the last fallback.
  */
 @CapacitorPlugin(name = "DeskVoice")
 public class DeskVoicePlugin extends Plugin {
     private static final String MODELS = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/";
-    private final ExecutorService synth = Executors.newSingleThreadExecutor();
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-
-    private OfflineTts piper;
-    private String piperName = "";
-    private volatile AudioTrack track;
-    private volatile int generation = 0;      // bumped by stop(); a running utterance checks it
-    /* The synth thread owns the AudioTrack and is the only thread that may release it. Another thread
-       calling release() while the synth thread is inside write() crashes the app in native code, so
-       stopAudio() only pauses and flushes, under this lock, and never releases. */
-    private final Object audioLock = new Object();
     private volatile String downloading = "";
     private volatile int downloadPct = 0;
 
-    private TextToSpeech tts;
-    private String ttsEngine = null;
-    private boolean ttsReady = false;
-
     private File voicesDir() { File d = new File(getContext().getFilesDir(), "piper"); d.mkdirs(); return d; }
     private File voiceDir(String name) { return new File(voicesDir(), name); }
-    private boolean installed(String name) { return new File(voiceDir(name), "ok").exists(); }
+    private boolean installed(String name) { return name.matches("[A-Za-z0-9_\\-]+") && new File(voiceDir(name), "ok").exists(); }
+
+    /* ---------- The voice process ---------- */
+
+    private volatile Messenger service;
+    private boolean binding = false;
+    private final List<Runnable> waiting = new ArrayList<>();
+    private final Map<Integer, PluginCall> pending = new ConcurrentHashMap<>();
+    private final AtomicInteger ids = new AtomicInteger(1);
+    private volatile int crashes = 0;
+    private volatile long lastCrash = 0;
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    private final Messenger replies = new Messenger(new Handler(Looper.getMainLooper(), m -> {
+        PluginCall c = pending.remove(m.arg1);
+        if (c == null) return true;
+        if (m.what == VoiceService.MSG_DONE) { JSObject r = new JSObject(); r.put("interrupted", m.arg2 == 1); c.resolve(r); }
+        else { Bundle b = m.getData(); c.reject(b != null ? b.getString("error", "Voice error") : "Voice error"); }
+        return true;
+    }));
+
+    private final ServiceConnection conn = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName n, IBinder b) {
+            service = new Messenger(b);
+            List<Runnable> run;
+            synchronized (waiting) { binding = false; run = new ArrayList<>(waiting); waiting.clear(); }
+            for (Runnable r : run) r.run();
+        }
+        @Override public void onServiceDisconnected(ComponentName n) { died(); }
+        @Override public void onBindingDied(ComponentName n) { died(); try { getContext().unbindService(this); } catch (Throwable ignored) {} }
+    };
+
+    /* The voice process stopped while it was in use: reject what was waiting, so nothing hangs, and count it. */
+    private void died() {
+        service = null;
+        synchronized (waiting) { binding = false; waiting.clear(); }
+        if (!pending.isEmpty()) { crashes++; lastCrash = System.currentTimeMillis(); }
+        for (Integer k : new ArrayList<>(pending.keySet())) {
+            PluginCall c = pending.remove(k);
+            if (c != null) c.reject("The voice engine stopped unexpectedly.", "VOICE_CRASHED");
+        }
+    }
+
+    /* Runs `then` once the voice process is connected, starting it if needed. If it cannot start, or does not
+       come up within 8 seconds, `onFail` runs instead, exactly once. */
+    private void withService(Runnable then, Runnable onFail) {
+        if (service != null) { then.run(); return; }
+        boolean start;
+        synchronized (waiting) { waiting.add(then); start = !binding; binding = true; }
+        if (start) {
+            try {
+                boolean ok = getContext().bindService(new Intent(getContext(), VoiceService.class), conn, Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT);
+                if (!ok) throw new Exception("Could not start the voice engine");
+            } catch (Throwable e) {
+                synchronized (waiting) { binding = false; waiting.clear(); }
+                if (onFail != null) onFail.run();
+                return;
+            }
+        }
+        main.postDelayed(() -> {
+            boolean stuck;
+            synchronized (waiting) { stuck = waiting.remove(then); if (waiting.isEmpty()) binding = false; }
+            if (stuck && onFail != null) onFail.run();
+        }, 8000);
+    }
+
+    private void sendToService(int what, int id, Bundle data) {
+        Messenger s = service;
+        if (s == null) return;
+        Message m = Message.obtain(null, what, id, 0);
+        if (data != null) m.setData(data);
+        m.replyTo = replies;
+        try { s.send(m); } catch (RemoteException e) { died(); }
+    }
 
     /* ---------- Piper voices ---------- */
 
@@ -79,9 +142,11 @@ public class DeskVoicePlugin extends Plugin {
         File[] fs = voicesDir().listFiles();
         if (fs != null) for (File f : fs) if (new File(f, "ok").exists()) list.put(f.getName());
         r.put("installed", list);
-        r.put("loaded", piperName);
         r.put("downloading", downloading);
         r.put("progress", downloadPct);
+        r.put("crashes", crashes);
+        r.put("lastCrash", lastCrash);
+        r.put("isolated", true);
         call.resolve(r);
     }
 
@@ -115,7 +180,7 @@ public class DeskVoicePlugin extends Plugin {
                         String p = en.getName();
                         int slash = p.indexOf('/');
                         if (slash >= 0) p = p.substring(slash + 1);     // drop the top folder of the archive
-                        if (p.isEmpty()) continue;
+                        if (p.isEmpty() || en.isSymbolicLink() || en.isLink()) continue;
                         File out = new File(dir, p);
                         if (!out.getCanonicalPath().startsWith(canon)) continue;
                         if (en.isDirectory()) { out.mkdirs(); continue; }
@@ -123,10 +188,13 @@ public class DeskVoicePlugin extends Plugin {
                         try (OutputStream o = new FileOutputStream(out)) { int n; while ((n = tar.read(buf)) > 0) o.write(buf, 0, n); }
                     }
                 }
-                if (findOnnx(dir) == null) throw new Exception("The voice archive had no model");
+                File onnx = null; File[] fs = dir.listFiles();
+                if (fs != null) for (File f : fs) if (f.getName().endsWith(".onnx")) onnx = f;
+                if (onnx == null || onnx.length() < 1_000_000) throw new Exception("The voice archive had no model");
+                if (!new File(dir, "tokens.txt").isFile() || !new File(dir, "espeak-ng-data/phontab").isFile()) throw new Exception("The voice archive was incomplete");
                 new File(dir, "ok").createNewFile();
                 downloading = ""; call.resolve();
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 deleteAll(dir); downloading = "";
                 call.reject(e.getMessage() == null ? "Download failed" : e.getMessage());
             }
@@ -137,41 +205,18 @@ public class DeskVoicePlugin extends Plugin {
     @PluginMethod
     public void remove(PluginCall call) {
         String name = call.getString("name", "");
-        synth.execute(() -> {
-            if (name.equals(piperName) && piper != null) { piper.release(); piper = null; piperName = ""; }
-            deleteAll(voiceDir(name));
-            call.resolve();
-        });
-    }
-
-    private OfflineTts loadPiper(String name) throws Exception {
-        if (piper != null && name.equals(piperName)) return piper;
-        if (!installed(name)) throw new Exception("Voice not downloaded");
-        if (piper != null) { piper.release(); piper = null; piperName = ""; }
-        File dir = voiceDir(name);
-        File onnx = findOnnx(dir);
-        OfflineTtsVitsModelConfig vits = new OfflineTtsVitsModelConfig();
-        vits.setModel(onnx.getAbsolutePath());
-        vits.setTokens(new File(dir, "tokens.txt").getAbsolutePath());
-        File data = new File(dir, "espeak-ng-data");
-        if (data.exists()) vits.setDataDir(data.getAbsolutePath());
-        vits.setNoiseScale(0.667f); vits.setNoiseScaleW(0.8f); vits.setLengthScale(1.0f);
-        OfflineTtsModelConfig model = new OfflineTtsModelConfig();
-        model.setVits(vits);
-        model.setNumThreads(4);
-        model.setProvider("cpu");
-        OfflineTtsConfig conf = new OfflineTtsConfig();
-        conf.setModel(model);
-        conf.setMaxNumSentences(1);
-        piper = new OfflineTts(null, conf);
-        piperName = name;
-        return piper;
+        if (!name.matches("[A-Za-z0-9_\\-]+")) { call.reject("Unknown voice"); return; }
+        sendToService(VoiceService.MSG_RELEASE, 0, null);
+        io.execute(() -> { deleteAll(voiceDir(name)); call.resolve(); });
     }
 
     @PluginMethod
     public void preload(PluginCall call) {
         String name = call.getString("name", "");
-        synth.execute(() -> { try { loadPiper(name); call.resolve(); } catch (Exception e) { call.reject(String.valueOf(e.getMessage())); } });
+        if (!installed(name)) { call.resolve(); return; }
+        Bundle b = new Bundle(); b.putString("dir", voiceDir(name).getAbsolutePath());
+        withService(() -> sendToService(VoiceService.MSG_PRELOAD, 0, b), null);
+        call.resolve();
     }
 
     /* ---------- Speaking ---------- */
@@ -182,120 +227,97 @@ public class DeskVoicePlugin extends Plugin {
         final String engine = call.getString("engine", "piper");
         final float rate = call.getFloat("rate", 1.0f);
         if (text.trim().isEmpty()) { call.resolve(); return; }
-        final int my = ++generation;
-        stopAudio();
-        if (tts != null) tts.stop();
-        if ("system".equals(engine)) { speakSystem(call, text, call.getString("voice", null), call.getString("ttsEngine", null), rate, my); return; }
+        stopSystem();
+        if ("system".equals(engine)) { speakSystem(call, text, call.getString("voice", null), call.getString("ttsEngine", null), rate); return; }
         final String name = call.getString("voice", "");
-        synth.execute(() -> {
-            AudioTrack at = null;
-            try {
-                OfflineTts t = loadPiper(name);
-                if (my != generation) { call.resolve(); return; }
-                final int sr = t.sampleRate();
-                at = newTrack(sr);
-                final AudioTrack self = at;
-                synchronized (audioLock) { track = self; }
-                self.play();
-                final long[] written = {0};
-                t.generateWithCallback(text, 0, rate, new Function1<float[], Integer>() {
-                    @Override public Integer invoke(float[] s) {
-                        if (my != generation) return 0;
-                        /* Non-blocking, so a stop that flushes the buffer can never leave this thread
-                           parked inside write() holding a track the user is waiting to silence. */
-                        int off = 0;
-                        while (off < s.length && my == generation) {
-                            int n = self.write(s, off, s.length - off, AudioTrack.WRITE_NON_BLOCKING);
-                            if (n < 0) return 0;
-                            if (n == 0) { try { Thread.sleep(8); } catch (InterruptedException ie) { return 0; } }
-                            off += n;
-                        }
-                        written[0] += off;
-                        return my == generation ? 1 : 0;
-                    }
-                });
-                while (my == generation) {                       // let the buffer drain before releasing
-                    int pos;
-                    try { pos = self.getPlaybackHeadPosition(); } catch (Exception e) { break; }
-                    if (pos >= written[0]) break;
-                    Thread.sleep(40);
-                }
-                JSObject r = new JSObject(); r.put("interrupted", my != generation); call.resolve(r);
-            } catch (Throwable e) {
-                call.reject(String.valueOf(e.getMessage()));
-            } finally {
-                if (at != null) {                                 // only this thread ever releases the track
-                    synchronized (audioLock) { if (track == at) track = null; }
-                    try { at.pause(); } catch (Throwable ignored) {}
-                    try { at.flush(); } catch (Throwable ignored) {}
-                    try { at.stop(); } catch (Throwable ignored) {}
-                    try { at.release(); } catch (Throwable ignored) {}
-                }
-            }
+        if (!installed(name)) { call.reject("That voice is not downloaded."); return; }
+        final int id = ids.getAndIncrement();
+        final Bundle b = new Bundle();
+        b.putString("text", text); b.putString("dir", voiceDir(name).getAbsolutePath()); b.putFloat("rate", rate);
+        pending.put(id, call);
+        withService(() -> sendToService(VoiceService.MSG_SPEAK, id, b), () -> {
+            PluginCall c = pending.remove(id);
+            if (c != null) c.reject("The voice engine did not start.", "VOICE_CRASHED");
         });
-    }
-
-    private AudioTrack newTrack(int sr) {
-        int min = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT);
-        return new AudioTrack.Builder()
-            .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(sr).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setBufferSizeInBytes(Math.max(min * 4, sr * 4))
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build();
-    }
-
-    /* Silences the current utterance without releasing: the synth thread that made the track frees it.
-       pause() then flush() unblocks a writer waiting on a full buffer. */
-    private void stopAudio() {
-        synchronized (audioLock) {
-            AudioTrack at = track;
-            if (at == null) return;
-            try { at.pause(); } catch (Throwable ignored) {}
-            try { at.flush(); } catch (Throwable ignored) {}
-        }
+        main.postDelayed(() -> {   // never wait forever, whatever happens in the engine
+            PluginCall c = pending.remove(id);
+            if (c != null) { sendToService(VoiceService.MSG_STOP, 0, null); JSObject r = new JSObject(); r.put("interrupted", true); r.put("timeout", true); c.resolve(r); }
+        }, Math.min(120000, 15000 + text.length() * 150L));
     }
 
     @PluginMethod
     public void stop(PluginCall call) {
-        generation++;
-        stopAudio();
-        if (tts != null) tts.stop();
+        sendToService(VoiceService.MSG_STOP, 0, null);
+        stopSystem();
         call.resolve();
     }
 
-    /* ---------- The phone's own text-to-speech ---------- */
+    /* ---------- The phone's own text-to-speech ----------
+       One engine at a time. Callers that arrive while it starts wait in a queue, and a late answer from an
+       engine that was already replaced is ignored, so a quick second tap can never use a half-started engine. */
 
-    private void speakSystem(PluginCall call, String text, String voice, String engine, float rate, int my) {
-        Runnable go = () -> {
-            if (voice != null && !voice.isEmpty()) {
-                try { for (Voice v : tts.getVoices()) if (v.getName().equals(voice)) { tts.setVoice(v); break; } } catch (Exception ignored) {}
-            } else tts.setLanguage(new Locale("en", "IN"));
-            tts.setSpeechRate(rate);
-            final String id = "u" + my;
-            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                @Override public void onStart(String u) {}
-                @Override public void onDone(String u) { if (id.equals(u)) call.resolve(); }
-                @Override public void onError(String u) { if (id.equals(u)) call.resolve(); }
-                @Override public void onStop(String u, boolean interrupted) { if (id.equals(u)) { JSObject r = new JSObject(); r.put("interrupted", true); call.resolve(r); } }
-            });
-            Bundle b = new Bundle();
-            b.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC);
-            if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, b, id) != TextToSpeech.SUCCESS) call.resolve();
-        };
-        ensureTts(engine, ok -> { if (ok) go.run(); else call.reject("The phone's text-to-speech is not available"); });
+    private TextToSpeech tts;
+    private String ttsEngine = null;
+    private boolean ttsReady = false;
+    private int ttsGen = 0;
+    private final List<Ready> ttsWaiting = new ArrayList<>();
+    private final AtomicInteger utter = new AtomicInteger();
+
+    private void stopSystem() { try { if (tts != null && ttsReady) tts.stop(); } catch (Throwable ignored) {} }
+
+    private void speakSystem(PluginCall call, String text, String voice, String engine, float rate) {
+        ensureTts(engine, ok -> {
+            if (!ok) { call.reject("The phone's text-to-speech is not available"); return; }
+            try {
+                if (voice != null && !voice.isEmpty()) {
+                    try { for (Voice v : tts.getVoices()) if (v.getName().equals(voice)) { tts.setVoice(v); break; } } catch (Throwable ignored) {}
+                } else tts.setLanguage(new Locale("en", "IN"));
+                tts.setSpeechRate(rate > 0.3f && rate < 3f ? rate : 1.0f);
+                final String id = "u" + utter.incrementAndGet();
+                final boolean[] done = {false};
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    private void end(boolean interrupted) {
+                        synchronized (done) { if (done[0]) return; done[0] = true; }
+                        JSObject r = new JSObject(); r.put("interrupted", interrupted); call.resolve(r);
+                    }
+                    @Override public void onStart(String u) {}
+                    @Override public void onDone(String u) { if (id.equals(u)) end(false); }
+                    @Override public void onError(String u) { if (id.equals(u)) end(false); }
+                    @Override public void onStop(String u, boolean interrupted) { if (id.equals(u)) end(true); }
+                });
+                Bundle b = new Bundle();
+                b.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC);
+                if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, b, id) != TextToSpeech.SUCCESS) call.resolve();
+            } catch (Throwable e) {
+                call.reject("The phone's text-to-speech failed: " + e.getMessage());
+            }
+        });
     }
 
     private interface Ready { void run(boolean ok); }
-    private void ensureTts(String engine, Ready then) {
+    private synchronized void ensureTts(String engine, Ready then) {
         String want = (engine == null || engine.isEmpty()) ? null : engine;
-        if (tts != null && ttsReady && (want == null ? ttsEngine == null : want.equals(ttsEngine))) { then.run(true); return; }
-        if (tts != null) { try { tts.shutdown(); } catch (Exception ignored) {} }
-        ttsReady = false; ttsEngine = want;
-        final TextToSpeech[] holder = new TextToSpeech[1];
-        TextToSpeech.OnInitListener l = status -> { ttsReady = status == TextToSpeech.SUCCESS; then.run(ttsReady); };
-        holder[0] = want == null ? new TextToSpeech(getContext(), l) : new TextToSpeech(getContext(), l, want);
-        tts = holder[0];
+        boolean same = want == null ? ttsEngine == null : want.equals(ttsEngine);
+        if (tts != null && same) {
+            if (ttsReady) { then.run(true); return; }
+            ttsWaiting.add(then); return;                       // still starting: wait for it
+        }
+        if (tts != null) { try { tts.shutdown(); } catch (Throwable ignored) {} }
+        for (Ready r : new ArrayList<>(ttsWaiting)) r.run(false);
+        ttsWaiting.clear();
+        ttsReady = false; ttsEngine = want; ttsWaiting.add(then);
+        final int gen = ++ttsGen;
+        TextToSpeech.OnInitListener l = status -> {
+            List<Ready> run;
+            synchronized (DeskVoicePlugin.this) {
+                if (gen != ttsGen) return;                         // an engine that was replaced: ignore it
+                ttsReady = status == TextToSpeech.SUCCESS;
+                run = new ArrayList<>(ttsWaiting); ttsWaiting.clear();
+            }
+            for (Ready r : run) { try { r.run(ttsReady); } catch (Throwable ignored) {} }
+        };
+        try { tts = want == null ? new TextToSpeech(getContext(), l) : new TextToSpeech(getContext(), l, want); }
+        catch (Throwable e) { tts = null; ttsEngine = null; List<Ready> run = new ArrayList<>(ttsWaiting); ttsWaiting.clear(); for (Ready r : run) r.run(false); }
     }
 
     @PluginMethod
@@ -303,16 +325,18 @@ public class DeskVoicePlugin extends Plugin {
         ensureTts(ttsEngine, ok -> {
             JSObject r = new JSObject();
             JSArray es = new JSArray(), vs = new JSArray();
-            if (ok) {
-                for (TextToSpeech.EngineInfo e : tts.getEngines()) { JSObject o = new JSObject(); o.put("name", e.name); o.put("label", e.label); es.put(o); }
-                try {
-                    for (Voice v : tts.getVoices()) {
-                        if (!v.getLocale().getLanguage().equals("en")) continue;
-                        JSObject o = new JSObject(); o.put("name", v.getName()); o.put("locale", v.getLocale().toString()); o.put("network", v.isNetworkConnectionRequired()); vs.put(o);
-                    }
-                } catch (Exception ignored) {}
-                r.put("default", tts.getDefaultEngine());
-            }
+            try {
+                if (ok) {
+                    for (TextToSpeech.EngineInfo e : tts.getEngines()) { JSObject o = new JSObject(); o.put("name", e.name); o.put("label", e.label); es.put(o); }
+                    try {
+                        for (Voice v : tts.getVoices()) {
+                            if (!v.getLocale().getLanguage().equals("en")) continue;
+                            JSObject o = new JSObject(); o.put("name", v.getName()); o.put("locale", v.getLocale().toString()); o.put("network", v.isNetworkConnectionRequired()); vs.put(o);
+                        }
+                    } catch (Throwable ignored) {}
+                    r.put("default", tts.getDefaultEngine());
+                }
+            } catch (Throwable ignored) {}
             r.put("engines", es); r.put("voices", vs);
             call.resolve(r);
         });
@@ -325,17 +349,10 @@ public class DeskVoicePlugin extends Plugin {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(i);
             call.resolve();
-        } catch (Exception e) { call.reject("Could not open the settings"); }
+        } catch (Throwable e) { call.reject("Could not open the settings"); }
     }
 
     /* ---------- helpers ---------- */
-
-    private static File findOnnx(File dir) {
-        File[] fs = dir.listFiles();
-        if (fs == null) return null;
-        for (File f : fs) if (f.getName().endsWith(".onnx")) return f;
-        return null;
-    }
 
     private static void deleteAll(File f) {
         if (f == null || !f.exists()) return;
@@ -356,9 +373,9 @@ public class DeskVoicePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        generation++;
-        stopAudio();
-        if (tts != null) tts.shutdown();
-        if (piper != null) piper.release();
+        sendToService(VoiceService.MSG_STOP, 0, null);
+        try { if (service != null || binding) getContext().unbindService(conn); } catch (Throwable ignored) {}
+        service = null;
+        try { if (tts != null) tts.shutdown(); } catch (Throwable ignored) {}
     }
 }

@@ -1,6 +1,10 @@
 package __PACKAGE__;
 
 import android.Manifest;
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
+import android.content.Context;
+import android.os.Build;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
@@ -20,6 +24,12 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.TimeZone;
 
 /**
@@ -176,6 +186,7 @@ public class DeskSystemPlugin extends Plugin {
         boolean allDay = Boolean.TRUE.equals(call.getBoolean("allDay", false));
         int alert = (int) num(call, "alertMinutes", -1);
         String notes = call.getString("notes", null);
+        String location = call.getString("location", null);
         try {
             long calId = pickCalendar(num(call, "calendarId", -1));
             if (calId < 0) { call.reject("No calendar on this phone can be written to. Add your Google account in Android settings."); return; }
@@ -184,6 +195,7 @@ public class DeskSystemPlugin extends Plugin {
             v.put(CalendarContract.Events.CALENDAR_ID, calId);
             v.put(CalendarContract.Events.TITLE, title);
             if (notes != null) v.put(CalendarContract.Events.DESCRIPTION, notes);
+            if (location != null && !location.isEmpty()) v.put(CalendarContract.Events.EVENT_LOCATION, location);
             if (allDay) {
                 v.put(CalendarContract.Events.ALL_DAY, 1);
                 v.put(CalendarContract.Events.EVENT_TIMEZONE, "UTC");
@@ -262,6 +274,89 @@ public class DeskSystemPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("The Clock app did not accept it: " + msg(e));
         }
+    }
+
+    /* ---------- Diagnostics ----------
+       Why the app, or its voice process, last stopped: Android's own record of each exit (crash, native crash,
+       out of memory, frozen), plus the notes this app writes itself (a Java crash's stack trace, a WebView
+       renderer that died, what the voice engine was doing). Shown in Settings › About, so a failure on the
+       phone can be read and fixed instead of guessed at. */
+
+    private static String reasonName(int r) {
+        switch (r) {
+            case 1: return "Exited by itself";
+            case 2: return "Killed by a signal";
+            case 3: return "Out of memory";
+            case 4: return "Crash";
+            case 5: return "Native crash";
+            case 6: return "Not responding";
+            case 7: return "Failed to start";
+            case 8: return "Permission changed";
+            case 9: return "Used too many resources";
+            case 10: return "Stopped by you";
+            case 11: return "Stopped by you";
+            case 12: return "A dependency stopped";
+            case 13: return "Other";
+            case 14: return "Frozen";
+            case 15: return "Package changed";
+            case 16: return "App updated";
+            default: return "Unknown (" + r + ")";
+        }
+    }
+
+    @PluginMethod
+    public void diagnostics(PluginCall call) {
+        JSObject r = new JSObject();
+        JSArray exits = new JSArray();
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                ActivityManager am = (ActivityManager) getContext().getSystemService(Context.ACTIVITY_SERVICE);
+                List<ApplicationExitInfo> list = am.getHistoricalProcessExitReasons(getContext().getPackageName(), 0, 10);
+                for (ApplicationExitInfo e : list) {
+                    JSObject o = new JSObject();
+                    o.put("process", e.getProcessName());
+                    o.put("reason", reasonName(e.getReason()));
+                    o.put("code", e.getReason());
+                    o.put("status", e.getStatus());
+                    o.put("time", e.getTimestamp());
+                    o.put("description", e.getDescription());
+                    o.put("importance", e.getImportance());
+                    o.put("pssKb", e.getPss());
+                    if (e.getReason() == ApplicationExitInfo.REASON_ANR) {
+                        try (InputStream in = e.getTraceInputStream()) { if (in != null) o.put("trace", readAll(in, 4000)); } catch (Throwable ignored) {}
+                    }
+                    exits.put(o);
+                }
+            }
+        } catch (Throwable ignored) {}
+        r.put("exits", exits);
+        r.put("sdk", Build.VERSION.SDK_INT);
+        r.put("device", Build.MANUFACTURER + " " + Build.MODEL);
+        r.put("javaCrash", readNote("crash-java.txt"));
+        r.put("voiceJavaCrash", readNote("crash-voice-java.txt"));
+        r.put("webviewGone", readNote("crash-webview.txt"));
+        r.put("voiceBreadcrumb", readNote("voice-breadcrumb.txt"));
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void clearDiagnostics(PluginCall call) {
+        for (String n : new String[] { "crash-java.txt", "crash-voice-java.txt", "crash-webview.txt" }) new File(getContext().getFilesDir(), n).delete();
+        call.resolve();
+    }
+
+    private String readNote(String name) {
+        File f = new File(getContext().getFilesDir(), name);
+        if (!f.isFile()) return "";
+        try (InputStream in = new FileInputStream(f)) { return readAll(in, 6000); } catch (Throwable e) { return ""; }
+    }
+
+    private static String readAll(InputStream in, int max) throws java.io.IOException {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        byte[] b = new byte[4096]; int n;
+        while ((n = in.read(b)) > 0 && o.size() < max) o.write(b, 0, n);
+        String s = new String(o.toByteArray(), StandardCharsets.UTF_8);
+        return s.length() > max ? s.substring(0, max) : s;
     }
 
     /** JSON numbers arrive as Integer, Long or Double depending on size; accept any of them. */
