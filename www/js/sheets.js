@@ -64,7 +64,8 @@ const SHEETS = {
         ${slider('led-bri', 'Brightness', 'lg')}
         ${m === 'sync' ? `<p class="note">Hyperion is driving the strip from your screen. Choose a colour or an effect to take over.</p>` : ''}
         ${L.wled.presets.length ? `<div class="lab">WLED presets</div><div class="chips wrap">${L.wled.presets.map(p => `<button class="chip" data-a="led-preset" data-k="${p.id}" aria-pressed="${st.ps === p.id}">${esc(p.n)}</button>`).join('')}</div>` : ''}
-        <div class="lab">Fade out and turn off</div>${seg('led-nl', [[15, '15 min'], [30, '30 min'], [60, '1 hour']], st.nl && st.nl.on ? st.nl.dur : '')}
+        <div class="lab">Fade out and turn off</div>${seg('led-nl', [[0, 'Never'], [15, '15 min'], [30, '30 min'], [60, '1 hour']], st.nl && st.nl.on ? st.nl.dur : 0)}
+        <p class="note">Screen sync stops when a fade starts: WLED ignores the fade while the strip is being streamed to.</p>
       </div>`;
     const b = `<div class="pcol${muted}">
         <div class="lab-row"><span class="lab">Colour</span>${seg('led-slot', [[0, '1'], [1, '2'], [2, '3']], L.wled.slot)}</div>

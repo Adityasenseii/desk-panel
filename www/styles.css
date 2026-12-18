@@ -247,7 +247,9 @@ body.lvl-line .tile .fill{inset:auto auto 0 0;height:3px;background:var(--acc)}
 .wheel{position:relative;width:min(190px,100%);aspect-ratio:1;border-radius:50%;margin:2px auto;touch-action:none;cursor:crosshair;flex:none;
   background:radial-gradient(closest-side,#fff,rgba(255,255,255,0)),conic-gradient(#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
 .wheel i{position:absolute;width:24px;height:24px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.6);transform:translate(-50%,-50%);pointer-events:none}
-.list{display:flex;flex-direction:column;border-radius:14px;background:var(--s2);overflow-y:auto;flex:1;min-height:120px;scrollbar-width:none}
+/* The effects list scrolls inside its own box. Without a ceiling it grows to its full length in portrait,
+   where the column is not height-bounded, and everything below it is a long scroll away. */
+.list{display:flex;flex-direction:column;border-radius:14px;background:var(--s2);overflow-y:auto;flex:1;min-height:120px;max-height:min(42vh,320px);overscroll-behavior:contain;scrollbar-width:none}
 .list::-webkit-scrollbar{display:none}
 .list button{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;padding:11px 14px;border-top:1px solid rgba(255,255,255,.04);font-size:13.5px;color:var(--ink2);flex:none}
 .list button:first-child{border-top:0}

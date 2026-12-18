@@ -123,7 +123,12 @@ const Hub = {
       healthOk('hub');
       if (s.monitor) { if (s.monitor.ok) { L.mon.bri = s.monitor.bri; healthOk('mon'); } else healthFail('mon', s.monitor.error || 'The PC cannot reach the monitor. Turn on DDC/CI in its menu.'); }
       if (s.tv) { Object.assign(L.tv, s.tv, { at: Date.now() }); s.tv.ok === false ? healthFail('tv', s.tv.error || 'Not reachable') : healthOk('tv'); }
-    } catch (e) { healthFail('hub', e); healthFail('mon', 'PC hub not reachable'); healthFail('tv', 'PC hub not reachable'); }
+    } catch (e) {
+      /* Wi-Fi on a phone drops a packet now and then, and the laptop blips when it wakes. One missed poll
+         is not an outage: say nothing until a second one fails, so the panel stops crying wolf. */
+      if (Health.hub && Health.hub.soft) { healthFail('hub', e); healthFail('mon', 'PC hub not reachable'); healthFail('tv', 'PC hub not reachable'); }
+      else Health.hub = { state: 'ok', msg: '', fails: 0, at: 0, soft: 1 };   // at 0, so the retry happens on the next tick
+    }
   },
   async send(path, body, key, label) {
     if (cfg.demo) return demoHub(path, body);
@@ -402,6 +407,16 @@ function ledMode() {
 }
 const segColor = (slot = 0) => { const c = mainSeg()?.col?.[slot]; return c ? rgb2hex(c) : '#000000'; };
 async function leaveSync() { if (ledMode() === 'sync' && Hyp.configured()) await Hyp.setSync(false); }
+/* WLED keeps showing the live stream for a couple of seconds after Hyperion stops, then falls back to the
+   state it held before the stream started, which is usually off. That is why picking a colour or an effect
+   made the strip go dark a moment later. Send the new state, and send it again once the stream has ended. */
+async function applyAfterSync(patch) {
+  const wasSync = ledMode() === 'sync';
+  await leaveSync();
+  mergeWled(L.wled.state, patch);
+  Wled.set(patch);
+  if (wasSync) setTimeout(() => Wled.set(patch), 3200);
+}
 
 const Act = {
   ledPower(on) { Wled.set({ on }); L.mode = null; },
@@ -414,9 +429,8 @@ const Act = {
   async ledMode(m) {
     L.mode = null;
     if (m === 'sync') { await Hyp.setSync(true); Wled.set({ on: true, lor: 0 }); return; }
-    await leaveSync();
     const fx = m === 'color' ? 0 : (L.wled.lastFx || Math.max(0, fxIndex('Aurora')) || 2);
-    Wled.set({ on: true, lor: 1, ...allSegs({ fx }) });
+    await applyAfterSync({ on: true, lor: 1, ...allSegs({ fx }) });
   },
   ledColor(rgb, final) {
     const s = mainSeg(); if (!s) return;
@@ -424,7 +438,7 @@ const Act = {
     col[L.wled.slot] = rgb.concat(old.length > 3 ? [old[3]] : []);
     const patch = { on: true, lor: 1, ...allSegs({ col }) };
     mergeWled(L.wled.state, patch);
-    if (final) { leaveSync().then(() => Wled.set(patch)); } else throttle('wc', () => Wled.set(patch), 160);
+    if (final) { applyAfterSync(patch); } else throttle('wc', () => Wled.set(patch), 160);
     L.mode = null;
   },
   ledWhite(p, final) {
@@ -433,12 +447,19 @@ const Act = {
     const patch = allSegs({ col }); mergeWled(L.wled.state, patch);
     final ? Wled.set(patch) : throttle('ww', () => Wled.set(patch), 160);
   },
-  async ledFx(i) { await leaveSync(); if (i > 0) L.wled.lastFx = i; Wled.set({ on: true, lor: 1, ...allSegs({ fx: i }) }); L.mode = null; },
+  async ledFx(i) { if (i > 0) L.wled.lastFx = i; await applyAfterSync({ on: true, lor: 1, ...allSegs({ fx: i }) }); L.mode = null; },
   ledPal(i) { Wled.set(allSegs({ pal: i })); },
   ledSx(p, final) { const patch = allSegs({ sx: to255(p) }); mergeWled(L.wled.state, patch); final ? Wled.set(patch) : throttle('sx', () => Wled.set(patch)); },
   ledIx(p, final) { const patch = allSegs({ ix: to255(p) }); mergeWled(L.wled.state, patch); final ? Wled.set(patch) : throttle('ix', () => Wled.set(patch)); },
-  async ledPreset(id) { await leaveSync(); Wled.set({ ps: id, lor: 1 }); L.mode = null; },
-  ledNight(min) { Wled.set({ nl: { on: true, dur: min, mode: 1, tbri: 0 } }); toast(`The strip fades out over ${min} min`); },
+  async ledPreset(id) { await applyAfterSync({ ps: id, lor: 1 }); L.mode = null; },
+  /* WLED ignores its own nightlight while a live stream is driving the strip, so screen sync has to stop
+     first or the fade never starts. "Never" cancels a fade that is already counting down. */
+  async ledNight(min) {
+    if (!min) { Wled.set({ nl: { on: false } }); toast('The strip will stay on'); L.mode = null; return; }
+    await applyAfterSync({ on: true, lor: 1, nl: { on: true, dur: min, mode: 1, tbri: 0 } });
+    toast(`The strip fades out over ${min} min`);
+    L.mode = null;
+  },
 
   bulbPower(on) { L.bulb.on = on; Wiz.set({ state: on }); L.mode = null; },
   bulbBri(p, final) {
