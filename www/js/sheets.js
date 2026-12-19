@@ -282,7 +282,7 @@ const SEC = {
     const facts = [...M.facts].reverse(), habits = Habit.summary(12);
     const TAGS = { preference: 'Likes', routine: 'Routine', work: 'Work', plan: 'Plan', personal: 'Personal', other: 'Note' };
     const keyFor = { gemini: field('voice.ai.key', 'Gemini API key', A.key, 'Paste your key', 'password', 'Free at aistudio.google.com › Get API key. The free tier is plenty for a desk panel.')
-        + `<div class="lab">Model</div>${seg('ai-model', [['gemini-flash-lite-latest', 'Flash Lite · fastest'], ['gemini-flash-latest', 'Flash · smarter']], A.model, 'model')}`,
+        + `<div class="lab">Model</div>${seg('ai-model', [['gemini-flash-latest', 'Flash · smarter (recommended)'], ['gemini-flash-lite-latest', 'Flash Lite · fastest, makes more mistakes']], A.model, 'model')}`,
       openai: field('voice.ai.oaKey', 'OpenAI API key', A.oaKey, 'sk-…', 'password', 'platform.openai.com › API keys. Paid per use: a day of normal talking costs a few rupees with GPT-5.4 mini.')
         + `<div class="lab">Model</div>${seg('ai-model', [['gpt-5.4-mini', 'GPT-5.4 mini · best'], ['gpt-5.4-nano', 'GPT-5.4 nano · cheapest']], A.oaModel, 'oaModel')}`,
       custom: field('voice.ai.url', 'Server address', A.url, 'http://192.168.0.150:11434/v1', 'text', 'Any OpenAI-compatible server: Ollama or LM Studio on the laptop, Groq, OpenRouter. Pick a model that supports tools.')
@@ -740,6 +740,8 @@ document.addEventListener('submit', e => {
 async function diagReport() {
   const lines = [`Desk panel 3.0 · ${new Date().toISOString()}`, `Voice: ${Voice.current()}${Voice.piperOff ? ' (Piper paused after crashes)' : ''} · brain: ${Brain.configured() ? Brain.label() + ' ' + brainModel() : 'none'}`];
   if (!PL.DeskSystem || !PL.DeskSystem.diagnostics) { lines.push('Native diagnostics are available in the installed app.'); return lines.join('\n'); }
+  const tr = Voice.trace.slice(-6).reverse();
+  if (tr.length) { lines.push('', 'Recent replies (newest first): engine, seconds until sound, characters'); for (const x of tr) lines.push(`- ${new Date(x.at).toLocaleTimeString('en-GB')} · ${x.engine || 'none'} · ${x.startMs == null ? 'no sound' : (x.startMs / 1000).toFixed(1) + ' s'} · ${x.chars} chars${x.dropped ? ' · finished by the next voice' : ''}${x.interrupted ? ' · interrupted' : ''}${x.tried.length ? ' · ' + x.tried.join('; ') : ''}`); }
   try {
     const d = await PL.DeskSystem.diagnostics();
     lines.push(`Android ${d.sdk} · ${d.device || ''}`);

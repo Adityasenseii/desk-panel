@@ -382,7 +382,12 @@ const Wake = {
         else if (m.type === 'wake') {
           this.peak = Math.max(this.peak, m.score);
           if (!this.active) return;
-          if (Voice.speaking || this.bargeIn) { Voice.stop(); listen(true); }          // interrupt Jarvis
+          if (Voice.speaking || this.bargeIn) {
+            /* The speaker is right next to the microphone, and "Jarvis" or a word that sounds like it comes up in
+               his own replies. While he talks, only a clear, strong detection after the first moments cuts him off. */
+            if (m.score < 0.85 || Date.now() - Voice.startedAt < 1500) return;
+            Voice.stop(); listen(true);                                                  // interrupt Jarvis
+          }
           else if (!voiceOpen()) { listen(true); }
         }
       };

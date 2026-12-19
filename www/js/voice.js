@@ -74,13 +74,16 @@ function sentences(t) {
     while (x.length > 260) { const cut = Math.max(x.lastIndexOf(', ', 240), x.lastIndexOf('; ', 240), 120); out.push(x.slice(0, cut + 1).trim()); x = x.slice(cut + 1).trim(); }
     if (x) out.push(x);
   }
+  /* The first piece is what you wait for, so keep it short: a long opening sentence is cut at its first comma. */
+  if (out.length && out[0].length > 90) { const c = out[0].indexOf(', ', 35); if (c > 0 && c < 80) out.splice(0, 1, out[0].slice(0, c + 1), out[0].slice(c + 2)); }
   return out.length ? out : [t];
 }
 
 /* ---------- Speaking ---------- */
 const Voice = {
   speaking: false, audio: null, hub: '', hubErr: '', hubCheckedAt: 0, hubDownUntil: 0, voices: [], dl: '', dlPct: 0, last: '', clipCount: 0,
-  piperCrashes: [], piperOff: false, crashEvents: false, turn: 0,
+  piperCrashes: [], piperOff: false, crashEvents: false, turn: 0, startedAt: 0, trace: [],
+  note(o) { this.trace.push({ at: Date.now(), ...o }); if (this.trace.length > 12) this.trace.shift(); },
 
   statusAt: 0,
   /* Which Piper voices are installed. Read on demand too, so a reply in the first seconds after start uses Piper. */
@@ -124,25 +127,36 @@ const Voice = {
   },
 
   async say(raw) {
-    const text = speakable(raw);
+    let text = speakable(raw);
     if (!cfg.voice.speak || !text) return { interrupted: false };
     this.stopNow();
     await sleepMs(40);                               // let the native side finish silencing before a new utterance starts
     const my = ++this.turn;
-    this.speaking = true; this.last = text;
+    this.speaking = true; this.last = text; this.startedAt = Date.now();
     if (!this.statusAt) await this.loadStatus();
     const e = cfg.voice.tts.engine;
     const chain = e === 'system' ? ['system'] : e === 'piper' ? ['piper', 'system'] : ['clip', 'kokoro', 'piper', 'system'];
+    const t0 = Date.now(), tr = { chars: text.length, engine: '', startMs: null, dropped: false, tried: [] };
+    this.firstAudio = 0;
     let r = { interrupted: false };
     try {
       for (const step of chain) {
         if (my !== this.turn) { r.interrupted = true; break; }
         let out = null;
         try { out = await this.limit(this[step](text, my), text, step); }
-        catch (err) { if (err && err.code === 'VOICE_CRASHED') this.piperCrashed(); }
-        if (out) { r = out; break; }
+        catch (err) { tr.tried.push(step + ': ' + (err && err.message || err)); if (err && err.code === 'VOICE_CRASHED') this.piperCrashed(); }
+        if (out) {
+          tr.engine = step; r = out;
+          /* An engine that spoke only the start of the reply hands back what is left; the next one finishes it,
+             so words are never silently dropped. */
+          if (out.rest && !out.interrupted) { tr.tried.push(step + ' stopped partway'); tr.dropped = true; text = out.rest; continue; }
+          break;
+        }
+        tr.tried.push(step + ': nothing');
       }
     } finally { if (my === this.turn) this.speaking = false; }
+    tr.startMs = this.firstAudio ? this.firstAudio - t0 : null; tr.totalMs = Date.now() - t0; tr.interrupted = !!r.interrupted;
+    this.note(tr);
     return r;
   },
   /* No engine may hold Jarvis forever: past a generous limit for the length of the text, stop and move on. */
@@ -170,13 +184,21 @@ const Voice = {
     const parts = sentences(text);
     const get = t => Clips.get(clipKey(t)).then(c => c || this.render(t));
     let next = get(parts[0]);
+    next.catch(() => {});                            // a late failure must not surface as an unhandled error
     for (let i = 0; i < parts.length; i++) {
       let audio;
-      try { audio = await next; } catch (e) { if (i === 0) { this.hubDownUntil = Date.now() + 60000; return null; } return { interrupted: false }; }
-      if (i + 1 < parts.length) next = get(parts[i + 1]); else next = null;
+      try {
+        /* The laptop gets a few seconds to start speaking. If it is busy or slow, the phone's own voice answers
+           at once instead of a long silence (the laptop keeps rendering, so the next one is cached). */
+        audio = i === 0 ? await Promise.race([next, sleepMs(3500).then(() => { throw new Error('Kokoro was too slow'); })]) : await next;
+      } catch (e) {
+        if (i === 0) { if (!/too slow/.test(e.message)) this.hubDownUntil = Date.now() + 60000; return null; }
+        return { interrupted: false, rest: parts.slice(i).join(' ') };    // never drop the rest of the reply
+      }
+      if (i + 1 < parts.length) { next = get(parts[i + 1]); next.catch(() => {}); } else next = null;
       if (my !== this.turn) return { interrupted: true };
       const r = await this.play(audio, my);
-      if (!r) return i === 0 ? null : { interrupted: false };
+      if (!r) return i === 0 ? null : { interrupted: false, rest: parts.slice(i).join(' ') };
       if (r.interrupted) return r;
     }
     this.hub = 'ready';
@@ -184,6 +206,7 @@ const Voice = {
   },
   async piper(text, my) {
     if (!this.piperOk()) return null;
+    this.firstAudio = this.firstAudio || Date.now();
     const r = await PL.DeskVoice.speak({ text, engine: 'piper', voice: cfg.voice.tts.piper, rate: cfg.voice.tts.speed });
     return { interrupted: !!(r && r.interrupted) || my !== this.turn };
   },
@@ -201,6 +224,7 @@ const Voice = {
       const a = new Audio('data:audio/wav;base64,' + b64);
       this.audio = a;
       const done = () => { if (this.audio === a) this.audio = null; res({ interrupted: my !== this.turn }); };
+      a.onplaying = () => { if (!this.firstAudio) this.firstAudio = Date.now(); };
       a.onended = done; a.onerror = () => { if (this.audio === a) this.audio = null; res(null); };
       a.onpause = () => { if (my !== this.turn) done(); };
       a.play().catch(() => { if (this.audio === a) this.audio = null; res(null); });

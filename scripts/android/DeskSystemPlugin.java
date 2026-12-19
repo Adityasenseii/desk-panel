@@ -224,6 +224,31 @@ public class DeskSystemPlugin extends Plugin {
         }
     }
 
+    /** Change an existing event: any of title, start, end, location. Only what is given is changed. */
+    @PluginMethod
+    public void updateEvent(PluginCall call) {
+        if (!hasCalendar(call)) return;
+        long id = num(call, "id", -1);
+        if (id < 0) { call.reject("Missing id"); return; }
+        try {
+            ContentValues v = new ContentValues();
+            String title = call.getString("title"), loc = call.getString("location");
+            if (title != null && !title.trim().isEmpty()) v.put(CalendarContract.Events.TITLE, title);
+            if (loc != null) v.put(CalendarContract.Events.EVENT_LOCATION, loc);
+            long start = num(call, "start", -1), end = num(call, "end", -1);
+            if (start >= 0) v.put(CalendarContract.Events.DTSTART, start);
+            if (end >= 0) v.put(CalendarContract.Events.DTEND, end);
+            if (v.size() == 0) { call.reject("Nothing to change"); return; }
+            Uri uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id);
+            int n = getContext().getContentResolver().update(uri, v, null, null);
+            JSObject r = new JSObject();
+            r.put("updated", n);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
     @PluginMethod
     public void deleteEvent(PluginCall call) {
         if (!hasCalendar(call)) return;

@@ -58,7 +58,7 @@ function defaultModes() {
   ];
 }
 const DEFAULT_CFG = () => ({
-  v: 5,
+  v: 6,
   demo: false,
   wled: { host: '' },
   hyperion: { host: '', port: 8090, token: '', instance: 0 },
@@ -88,7 +88,7 @@ const DEFAULT_CFG = () => ({
     /* brain: gemini (free key), openai (OpenAI's API), or custom = any OpenAI-compatible server
        (Ollama or LM Studio on the laptop, Groq, OpenRouter…). key/model are Gemini's, oaKey/oaModel OpenAI's,
        url/okey/omodel the custom server's. */
-    ai: { provider: 'gemini', key: '', model: 'gemini-flash-lite-latest', oaKey: '', oaModel: 'gpt-5.4-mini', url: '', okey: '', omodel: '',
+    ai: { provider: 'gemini', key: '', model: 'gemini-flash-latest', oaKey: '', oaModel: 'gpt-5.4-mini', url: '', okey: '', omodel: '',
       persona: 'jarvis', research: true, learn: true, habits: true, suggest: false },
     clap: { on: false, action: 'listen' }
   },
@@ -134,13 +134,17 @@ const Store = {
         saved.v = 3;
       }
       if (saved.v < 4) saved.v = 4;                // v4: voice engines, brain, clap, proactive (new keys come from the defaults)
+      if (saved.v < 6) {                            // v6: the lite model chose the wrong action too often (it turned "remove the call" into a new event)
+        const ai6 = saved.voice && saved.voice.ai;
+        if (ai6 && /^gemini-flash-lite-latest$/.test(ai6.model || '')) ai6.model = 'gemini-flash-latest';
+      }
       if (saved.v < 5) {                            // v5: "openai" used to mean any compatible server; the conversation and memory move to Mem
         const ai = saved.voice && saved.voice.ai;
         if (ai && ai.provider === 'openai') ai.provider = 'custom';
-        if (ai && /^gemini-flash-latest$/.test(ai.model || '')) ai.model = 'gemini-flash-lite-latest';
         if (saved.voice) { this.carry = { chat: saved.voice.chat || [], memory: saved.voice.memory || [] }; delete saved.voice.chat; delete saved.voice.memory; }
         saved.v = 5;
       }
+      saved.v = 6;
       cfg = deepMerge(DEFAULT_CFG(), saved);
       return true;
     } catch (e) { return false; }

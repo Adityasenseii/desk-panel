@@ -13,7 +13,7 @@
 
 /* ================= Providers ================= */
 const PROVIDERS = {
-  gemini: { name: 'Gemini', model: 'gemini-flash-lite-latest' },
+  gemini: { name: 'Gemini', model: 'gemini-flash-latest' },
   openai: { name: 'OpenAI', url: 'https://api.openai.com/v1', model: 'gpt-5.4-mini' },
   custom: { name: 'your AI server' }
 };
@@ -36,7 +36,13 @@ const Compat = {
     throw last;
   }
 };
-const GEMINI_GEN = [{ thinkingConfig: { thinkingLevel: 'minimal' } }, { thinkingConfig: { thinkingBudget: 0 } }, {}];
+/* How much the model thinks before answering. Chat stays instant; anything that changes something (calendar, lights,
+   money) gets a little thinking, because choosing the right action matters more than 300 ms. */
+const geminiGen = deep => deep
+  ? [{ thinkingConfig: { thinkingLevel: 'low' } }, { thinkingConfig: { thinkingBudget: 512 } }, {}]
+  : [{ thinkingConfig: { thinkingLevel: 'minimal' } }, { thinkingConfig: { thinkingBudget: 0 } }, {}];
+const GEMINI_GEN = geminiGen(false);
+const needsCare = said => /\b(add|remove|delete|cancel|move|reschedule|change|update|rename|schedule|book|set|make|turn|put|save|forget|clear|call|meeting|event|remind|buy|sell|portfolio|stock|why|plan|should)\b/i.test(said);
 const openaiGen = (max, official) => official
   ? [{ max_completion_tokens: max, reasoning_effort: 'none' }, { max_completion_tokens: max, reasoning_effort: 'minimal' }, { max_completion_tokens: max }, { max_tokens: max, temperature: 0.5 }]
   : [{ max_tokens: max, temperature: 0.5 }, { max_completion_tokens: max }, {}];
@@ -264,8 +270,11 @@ const TOOLS = [
   { name: 'add_event', description: 'Add an event, meeting or call to the user’s calendar. For a call with someone, title it "Call with <name>".', parameters: O({
     title: S('string', 'Short title'), start: S('string', 'Local start, YYYY-MM-DDTHH:MM (YYYY-MM-DD for all day)'), end: S('string', 'Local end, YYYY-MM-DDTHH:MM'), all_day: S('boolean', 'All-day event'),
     location: S('string', 'Place or meeting link'), notes: S('string', 'Details'), alert_minutes: S('integer', 'Alert this many minutes before; default 10') }, ['title', 'start']) },
-  { name: 'get_schedule', description: 'List calendar events between two dates (inclusive), up to 31 days.', parameters: O({ from: S('string', 'YYYY-MM-DD'), to: S('string', 'YYYY-MM-DD') }, ['from']) },
-  { name: 'delete_event', description: 'Delete a calendar event. Only when the user clearly asked to delete or cancel it.', parameters: O({ title: S('string', 'Words from the event title'), date: S('string', 'YYYY-MM-DD') }, ['title', 'date']) },
+  { name: 'get_schedule', description: 'List calendar events between two dates (inclusive), up to 31 days. Also use it to look something up before changing it.', parameters: O({ from: S('string', 'YYYY-MM-DD'), to: S('string', 'YYYY-MM-DD') }, ['from']) },
+  { name: 'delete_event', description: 'Remove, cancel or delete an EXISTING calendar event. Use this for "remove/cancel/delete/clear X from my schedule" and never add_event. Find it by a word or two of its title (a name is enough, e.g. "Serena"); the date is optional and only needed when several events match.', parameters: O({ title: S('string', 'Words from the event title, such as a person’s name'), date: S('string', 'YYYY-MM-DD, optional') }, ['title']) },
+  { name: 'update_event', description: 'Move, reschedule or rename an EXISTING calendar event ("move my gym to 8", "push the standup by an hour", "make the Serena call 30 minutes"). Find it by a word or two of its title.', parameters: O({
+    title: S('string', 'Words from the current title'), date: S('string', 'YYYY-MM-DD of the current event, optional'),
+    new_title: S('string', 'New title'), new_start: S('string', 'New start, YYYY-MM-DDTHH:MM'), new_end: S('string', 'New end, YYYY-MM-DDTHH:MM'), new_location: S('string', 'New place') }, ['title']) },
   { name: 'find_free_time', description: 'Find free slots on a day.', parameters: O({ date: S('string', 'YYYY-MM-DD'), minutes: S('integer', 'Length needed'), after: S('string', 'HH:MM, default 09:00'), before: S('string', 'HH:MM, default 21:00') }, ['date']) },
   { name: 'add_reminder', description: 'Remind the user at a time (spoken on the panel, plus a phone alert).', parameters: O({ text: S('string', 'What to remind'), at: S('string', 'Local time YYYY-MM-DDTHH:MM') }, ['text', 'at']) },
   { name: 'timer', description: 'Start, stop, pause or resume the countdown timer, or ask how long is left.', parameters: O({ action: S('string', 'What to do', { enum: ['start', 'stop', 'pause', 'resume', 'status'] }), seconds: S('integer', 'Length for start'), label: S('string', 'Name, such as Pasta') }, ['action']) },
@@ -295,6 +304,17 @@ async function scheduleBetween(from, to) {
   if (cfg.calendar.ics && Cal.raw) return [...expandEvents(parseICS(Cal.raw), from, to), ...Cal.local().filter(e => e.start >= from && e.start < to)].sort((a, b) => a.start - b.start);
   return L.cal.events.filter(e => e.start >= from && e.start < to);
 }
+/* Events whose title matches what the user said: every word they used must appear (a name is enough),
+   looking from a few days back to two months ahead unless a date narrows it. */
+async function findEvents(title, date) {
+  const q = words(title).filter(w => !['event', 'meeting', 'call', 'appointment', 'schedule', 'calendar', 'cancel', 'remove', 'delete'].includes(w) || words(title).length === 1);
+  const d = date ? fromIso(date) : null;
+  const from = d ? new Date(d.getFullYear(), d.getMonth(), d.getDate()) : new Date(Date.now() - 3 * 864e5), to = d ? new Date(+from + 864e5) : new Date(Date.now() + 60 * 864e5);
+  const evs = await scheduleBetween(from, to);
+  const norm = x => words(String(x || '').replace(/['’]s\b/g, ''));
+  const hit = evs.filter(e => { const w = new Set(norm(e.title)); return q.length ? q.every(x => w.has(x) || [...w].some(y => y.startsWith(x) || x.startsWith(y))) : false; });
+  return hit.filter(e => !e.allDay || true).sort((a, b) => Math.abs(a.start - Date.now()) - Math.abs(b.start - Date.now()));
+}
 const evOut = e => ({ title: e.title || 'Busy', start: e.allDay ? isoDay(e.start) : isoLocal(e.start), end: e.end && !e.allDay ? isoLocal(e.end) : undefined, all_day: e.allDay || undefined, location: e.where || undefined });
 function freeSlots(evs, day, minutes = 30, after = '09:00', before = '21:00') {
   const at = hm => { const [h, m] = String(hm).split(':').map(Number); const d = new Date(day); d.setHours(h || 0, m || 0, 0, 0); return d; };
@@ -310,6 +330,13 @@ function freeSlots(evs, day, minutes = 30, after = '09:00', before = '21:00') {
   return out.slice(0, 6).map(([a, b]) => ({ from: isoLocal(new Date(a)).slice(11), to: isoLocal(new Date(b)).slice(11), minutes: Math.round((b - a) / 60e3) }));
 }
 
+async function deleteOne(e, others) {
+  if (e.local) { cfg.localEvents = cfg.localEvents.filter(x => !(x.title === e.title && x.start === +e.start)); Store.save(); Cal.mergeLocal(); }
+  else if (e.id != null && phoneCal()) await PL.DeskSystem.deleteEvent({ id: e.id });
+  else return { error: 'That event comes from a read-only calendar link and cannot be deleted here' };
+  setTimeout(() => Cal.load().then(renderAll), 600);
+  return { ok: true, deleted: evOut(e), other_matches_left_alone: others || undefined };
+}
 async function runTool(name, a = {}) {
   switch (name) {
     case 'run_mode': {
@@ -364,6 +391,8 @@ async function runTool(name, a = {}) {
       return { ok: true, online: L.tv.online };
     }
     case 'add_event': {
+      if (/^\s*(please\s+)?(remove|delete|cancel|clear|drop|move|reschedule|postpone|push|what|when|do i|am i|can you|could you)\b/i.test(a.title || ''))
+        return { error: 'That title is an instruction, not an event. If the user wants to remove or cancel something use delete_event; to move or rename it use update_event. add_event creates only new events, titled with what the event is.' };
       let s = fromIso(a.start); if (!s) return { error: 'Bad start time; use YYYY-MM-DDTHH:MM' };
       const allDay = !!a.all_day || !/T\d/.test(a.start); let e = fromIso(a.end);
       if (allDay) { s = new Date(Date.UTC(s.getFullYear(), s.getMonth(), s.getDate())); e = new Date(+s + 864e5); } else if (!e || e <= s) e = new Date(+s + (/^call\b/i.test(a.title || '') ? 30 : 60) * 60e3);
@@ -377,18 +406,30 @@ async function runTool(name, a = {}) {
       return { from: isoDay(f), to: isoDay(new Date(+t - 1)), events: evs.slice(0, 60).map(evOut) };
     }
     case 'delete_event': {
-      const d = fromIso(a.date); if (!d) return { error: 'Bad date' };
-      const f = new Date(d); f.setHours(0, 0, 0, 0);
-      const q = String(a.title || '').toLowerCase();
-      const evs = (await scheduleBetween(f, new Date(+f + 864e5))).filter(e => (e.title || '').toLowerCase().includes(q) || similar(e.title, q));
-      if (!evs.length) return { error: 'No matching event that day' };
-      if (evs.length > 1) return { error: 'Several events match; ask which one', matches: evs.map(evOut) };
-      const e = evs[0];
-      if (e.local) { cfg.localEvents = cfg.localEvents.filter(x => !(x.title === e.title && x.start === +e.start)); Store.save(); Cal.mergeLocal(); }
-      else if (e.id != null && phoneCal()) await PL.DeskSystem.deleteEvent({ id: e.id });
-      else return { error: 'That event comes from a read-only calendar link and cannot be deleted here' };
+      const evs = await findEvents(a.title, a.date);
+      if (!evs.length) return { error: 'Nothing on the calendar matches that. Nothing was deleted.' };
+      /* The soonest one that has not finished. Two matches on the same day is a real ambiguity; matches on
+         different days (a weekly call) mean the next one, and the reply says so. */
+      const upcoming = evs.filter(e => (e.end || e.start) > Date.now());
+      const pick = upcoming.length ? upcoming : evs;
+      const sameDay = pick.filter(e => e.start.toDateString() === pick[0].start.toDateString());
+      if (sameDay.length > 1 && !a.date) return { error: 'Several events match; ask which one, and delete nothing yet', matches: sameDay.slice(0, 5).map(evOut) };
+      return await deleteOne(pick[0], pick.length - 1);
+    }
+    case 'update_event': {
+      const evs = (await findEvents(a.title, a.date)).filter(e => (e.end || e.start) > Date.now() - 36e5);
+      if (!evs.length) return { error: 'Nothing on the calendar matches that. Nothing was changed.' };
+      const e = evs[0], ns = a.new_start ? fromIso(a.new_start) : null, ne = a.new_end ? fromIso(a.new_end) : null;
+      if (e.local) {
+        const L2 = cfg.localEvents.find(x => x.title === e.title && x.start === +e.start); if (!L2) return { error: 'Could not find it' };
+        if (a.new_title) L2.title = titleCase(a.new_title); if (ns) { const len = L2.end - L2.start; L2.start = +ns; L2.end = ne ? +ne : +ns + len; } else if (ne) L2.end = +ne; if (a.new_location) L2.where = a.new_location;
+        Store.save(); Cal.mergeLocal();
+      } else if (e.id != null && phoneCal()) {
+        const len = +(e.end || e.start) - +e.start;
+        await PL.DeskSystem.updateEvent({ id: e.id, ...(a.new_title ? { title: titleCase(a.new_title) } : {}), ...(ns ? { start: +ns, end: ne ? +ne : +ns + len } : ne ? { end: +ne } : {}), ...(a.new_location ? { location: a.new_location } : {}) });
+      } else return { error: 'That event comes from a read-only calendar link and cannot be changed here' };
       setTimeout(() => Cal.load().then(renderAll), 600);
-      return { ok: true, deleted: evOut(e) };
+      return { ok: true, was: evOut(e), now: { title: a.new_title || e.title, start: ns ? isoLocal(ns) : undefined, end: ne ? isoLocal(ne) : undefined } };
     }
     case 'find_free_time': {
       const d = fromIso(a.date) || new Date(), f = new Date(d); f.setHours(0, 0, 0, 0);
@@ -497,6 +538,17 @@ const PERSONAS = {
 const CHAT_KEEP = 200;     // turns kept on the phone
 const CHAT_SEND = 24;      // turns sent to the model each time
 
+/* One line per day for the coming week, from what the panel already has loaded. */
+function weekLine(now) {
+  const out = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(now); d.setDate(d.getDate() + i);
+    const evs = (i === 0 ? todayEvents() : L.cal.events.filter(e => e.start.toDateString() === d.toDateString()));
+    const label = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
+    if (evs.length) out.push(`${label} (${isoDay(d)}): ` + evs.slice(0, 10).map(e => `${evTime(e.start)} ${e.title || 'Busy'}${e.where ? ' @ ' + e.where : ''}`).join(', '));
+  }
+  return out.length ? out.join('. ') : 'nothing in the next week';
+}
 const Brain = {
   at: 0, pending: null,
   configured() { const a = aiCfg(); return a.provider === 'custom' ? !!a.url : a.provider === 'openai' ? !!a.oaKey : !!a.key; },
@@ -518,7 +570,10 @@ const Brain = {
       PERSONAS[a.persona] || PERSONAS.jarvis,
       `You speak out loud through the desk panel's speaker, so write only what should be heard: no markdown, lists, emoji or links. Say numbers, money and times the way a person would ("about 4.2 lakh rupees", "half past six").
 Length: a command gets one short confirming sentence. A question gets one to three sentences. A briefing or summary may run to six sentences, grouped naturally. Casual conversation: natural and brief, and it may end with a question.
-Act with the tools instead of describing what you would do, and use several in one turn when needed. Never invent live numbers, events or facts: use the tools, and web_research for anything current such as markets, news or why something happened. If a request is unclear and getting it wrong matters, ask one short question.
+Act with the tools instead of describing what you would do, and use several in one turn when needed.
+Work out what the user MEANS before choosing a tool. Their words are an instruction, never the content of an event or reminder. "remove Serena's call from my schedule", "cancel my gym tomorrow", "clear the 4 pm" all mean an event that already exists on the calendar below: use delete_event with a word or two of its title. "Move the standup to 11" or "make that call half an hour" means update_event. Only a request to put something NEW on the calendar uses add_event, and its title says what the event is ("Call with Priya"), never the user's command. Questions about the schedule use the calendar below or get_schedule. If it is truly unclear which event, ask one short question.
+Say what you did in one sentence, naming the event and its time, so a mistake is obvious: "Removed your call with Serena at 5 tomorrow."
+Check the schedule below before saying nothing is there. Never say you did something unless a tool confirmed it, and if a tool returned an error, say so plainly instead of pretending it worked. Never invent live numbers, events or facts: use the tools, and web_research for anything current such as markets, news or why something happened. If a request is unclear and getting it wrong matters, ask one short question.
 When the user mentions something durable about their life (a person, a preference, a routine, a plan), quietly save it with remember or save_person, and use what you know naturally without reciting it.`,
       `Now: ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${evTime(now)} (${isoLocal(now)}, UTC${tz}). ${cfg.weather.name ? 'Location: ' + cfg.weather.name + '.' : ''}${L.wx ? ` Weather: ${L.wx.t}°C, ${WX.words(L.wx.code).toLowerCase()}, high ${L.wx.hi}°, ${L.wx.rain}% rain; sunset ${evTime(new Date(L.wx.sunset))}.` : ''}`,
       cfg.voice.name || M.profile ? `About the user: ${cfg.voice.name ? 'Name: ' + cfg.voice.name + ' (use it now and then, not in every reply). ' : ''}${M.profile ? M.profile.slice(0, 900) : ''}` : '',
@@ -526,7 +581,7 @@ When the user mentions something durable about their life (a person, a preferenc
       facts.length ? 'What you know about them: ' + facts.join(' ') : '',
       habits.length ? 'Their habits (from how they use the panel): ' + habits.join(' ') : '',
       `Room right now: LED strip ${strip}; bulb ${bulb}; monitor ${cfg.hub.url ? (L.mon.bri != null ? L.mon.bri + '%' : 'unknown') : 'not set up'}; projector ${L.tv.online ? 'on' + (L.tv.title ? ', playing ' + L.tv.title : '') : 'off'}.${T.running ? ` ${T.label || 'Focus'} timer: ${mmss((T.end - Date.now()) / 1000)} left.` : ''} Modes: ${cfg.modes.map(m => m.name).join(', ')}.`,
-      `Today: ${today.length ? today.map(evLine).join('; ') : 'nothing on the calendar'}. Tomorrow: ${tmr.length ? tmr.slice(0, 8).map(evLine).join('; ') : 'nothing yet'}. Use get_schedule for other days.`,
+      `Calendar, the next 7 days: ${weekLine(now)}. Use get_schedule for further ahead.`,
       `Open tasks: ${cfg.tasks.filter(x => !x.done).slice(0, 10).map(x => x.text).join('; ') || 'none'}.${cfg.reminders.some(r => !r.fired) ? ' Reminders: ' + cfg.reminders.filter(r => !r.fired).slice(0, 6).map(r => `${r.text} at ${isoLocal(new Date(r.at))}`).join('; ') + '.' : ''}`,
       Portfolio.holdings().length ? `They have a stock portfolio of ${Portfolio.holdings().length} holdings (use get_portfolio).` : ''
     ];
@@ -564,9 +619,9 @@ When the user mentions something durable about their life (a person, a preferenc
     const contents = this.recent().map(h => ({ role: h.role === 'user' ? 'user' : 'model', parts: [{ text: h.text }] }));
     contents.push({ role: 'user', parts: [{ text: said }] });
     const decl = TOOLS.map(t => t.parameters ? t : { name: t.name, description: t.description });
-    const system = this.system(said), max = this.maxTokens(said);
+    const system = this.system(said), max = this.maxTokens(said), deep = needsCare(said);
     for (let round = 0; round < 6; round++) {
-      const j = await Compat.run('g|' + model, GEMINI_GEN, g => http(url, { method: 'POST', timeout: 25000, body: {
+      const j = await Compat.run('g|' + model, geminiGen(deep), g => http(url, { method: 'POST', timeout: 25000, body: {
         systemInstruction: { parts: [{ text: system }] }, contents, tools: [{ functionDeclarations: decl }], generationConfig: { temperature: 0.6, maxOutputTokens: max, ...g } } }));
       const c = j && j.candidates && j.candidates[0], parts = (c && c.content && c.content.parts) || [];
       if (!c) throw new Error(j?.promptFeedback?.blockReason ? 'Gemini declined to answer that.' : 'Gemini gave no answer.');
