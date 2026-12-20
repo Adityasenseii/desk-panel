@@ -206,7 +206,7 @@ const Voice = {
   },
   async piper(text, my) {
     if (!this.piperOk()) return null;
-    this.firstAudio = this.firstAudio || Date.now();
+    if (!this.firstAudio) { this.firstAudio = Date.now(); Track.mark('audio'); }
     const r = await PL.DeskVoice.speak({ text, engine: 'piper', voice: cfg.voice.tts.piper, rate: cfg.voice.tts.speed });
     return { interrupted: !!(r && r.interrupted) || my !== this.turn };
   },
@@ -224,7 +224,7 @@ const Voice = {
       const a = new Audio('data:audio/wav;base64,' + b64);
       this.audio = a;
       const done = () => { if (this.audio === a) this.audio = null; res({ interrupted: my !== this.turn }); };
-      a.onplaying = () => { if (!this.firstAudio) this.firstAudio = Date.now(); };
+      a.onplaying = () => { if (!this.firstAudio) { this.firstAudio = Date.now(); Track.mark('audio'); } };
       a.onended = done; a.onerror = () => { if (this.audio === a) this.audio = null; res(null); };
       a.onpause = () => { if (my !== this.turn) done(); };
       a.play().catch(() => { if (this.audio === a) this.audio = null; res(null); });

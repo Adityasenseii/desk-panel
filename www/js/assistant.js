@@ -99,8 +99,9 @@ const Assist = {
 async function understand(raw) {
   const said = String(raw || '').replace(/^\s*(hey |ok |okay )?jarvis[,\s]*/i, '').trim();
   if (!said) return null;
-  const local = await understandLocal(said);
-  if (local === AI) return ai(said, null);
+  const local = await Track.time('parse_ms', () => understandLocal(said));
+  if (local === AI) { Track.set('route', 'brain'); return ai(said, null); }
+  Track.set('route', local == null || local === '' ? 'none' : 'local');
   if (local != null && local !== '') { Brain.remember('user', said); Brain.remember('model', local); }
   return local;
 }
@@ -263,6 +264,7 @@ async function listen(fromWake, typed, opt = {}) {
     v.classList.add('done'); renderAll();
     const shown = Date.now();
     const r = await talk(reply, my);
+    Track.atEnd = Track.at(); Track.end({ reply: reply || '', interrupted: r && r.interrupted });
     if (my !== vSession || r.interrupted) return;
     const ask = /\?\s*$/.test(reply || '') || !!Brain.pending;
     if (reply && (ask || cfg.voice.followUp) && PL.SpeechRecognition) return listen(false, null, { follow: true, after: reply });
@@ -271,10 +273,13 @@ async function listen(fromWake, typed, opt = {}) {
   const handle = async heard => {
     if (my !== vSession) return;
     voiceShow('Thinking', `“${heard}”`, '');
-    let reply; try { reply = await understand(heard); } catch (e) { reply = explain(e); }
+    Track.set('heard', heard);
+    let reply; try { reply = await understand(heard); } catch (e) { reply = explain(e); Track.set('error', String(e && e.message || e).slice(0, 120)); }
+    Track.mark('reply');
     finish(reply, heard);
   };
-  if (typed) return handle(typed);
+  if (typed) { Track.start('typed'); return handle(typed); }
+  Track.start(fromWake ? 'wake' : opt.follow ? 'follow' : 'tap');
   await Wake.pause();                                   // free the microphone for speech recognition
   if (my !== vSession) return;
   if (!PL.SpeechRecognition) {
@@ -290,6 +295,7 @@ async function listen(fromWake, typed, opt = {}) {
     else { voiceShow('Listening', '', ''); buzz(); }
     const r = await SR.start({ language: 'en-IN', maxResults: 3, partialResults: false, popup: false });
     if (my !== vSession) return;
+    Track.mark('heard');
     const heard = (r && r.matches && r.matches[0]) || '';
     if (!heard) { if (opt.follow) { closeVoice(); Wake.resume(); return; } voiceShow('Didn’t catch that', '', ''); v.classList.add('done'); endVoice(1200, my); return; }
     handle(heard);

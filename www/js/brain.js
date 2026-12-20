@@ -338,6 +338,11 @@ async function deleteOne(e, others) {
   return { ok: true, deleted: evOut(e), other_matches_left_alone: others || undefined };
 }
 async function runTool(name, a = {}) {
+  const __t = performance.now();
+  try { const r = await runTool_(name, a); Track.tool(name, performance.now() - __t, !(r && r.error)); return r; }
+  catch (e) { Track.tool(name, performance.now() - __t, false); throw e; }
+}
+async function runTool_(name, a = {}) {
   switch (name) {
     case 'run_mode': {
       const n = String(a.name || '').toLowerCase();
@@ -604,7 +609,9 @@ When the user mentions something durable about their life (a person, a preferenc
   forgetChat() { Mem.data.chat = []; Mem.save(); },
 
   async ask(said) {
-    const out = aiCfg().provider === 'gemini' ? await this.gemini(said) : await this.openai(said);
+    const a0 = aiCfg();
+    Track.set('provider', a0.provider); Track.set('model', brainModel()); Track.set('thinking', needsCare(said) ? 'low' : 'minimal');
+    const out = await Track.time('brain_ms', () => a0.provider === 'gemini' ? this.gemini(said) : this.openai(said));
     this.remember('user', said); this.remember('model', out);
     Learn.schedule();
     renderAll();
@@ -620,7 +627,9 @@ When the user mentions something durable about their life (a person, a preferenc
     contents.push({ role: 'user', parts: [{ text: said }] });
     const decl = TOOLS.map(t => t.parameters ? t : { name: t.name, description: t.description });
     const system = this.system(said), max = this.maxTokens(said), deep = needsCare(said);
+    Track.set('sys_chars', system.length); Track.set('tool_schema_chars', JSON.stringify(decl).length);
     for (let round = 0; round < 6; round++) {
+      Track.bump('rounds');
       const j = await Compat.run('g|' + model, geminiGen(deep), g => http(url, { method: 'POST', timeout: 25000, body: {
         systemInstruction: { parts: [{ text: system }] }, contents, tools: [{ functionDeclarations: decl }], generationConfig: { temperature: 0.6, maxOutputTokens: max, ...g } } }));
       const c = j && j.candidates && j.candidates[0], parts = (c && c.content && c.content.parts) || [];
@@ -643,8 +652,11 @@ When the user mentions something durable about their life (a person, a preferenc
     const messages = [{ role: 'system', content: this.system(said) }, ...this.recent().map(h => ({ role: h.role === 'user' ? 'user' : 'assistant', content: h.text })), { role: 'user', content: said }];
     const tools = TOOLS.map(t => ({ type: 'function', function: t.parameters ? t : { ...t, parameters: { type: 'object', properties: {} } } }));
     const max = this.maxTokens(said) * (ep.official ? 3 : 1);   // reasoning models spend part of the budget thinking
+    Track.set('sys_chars', messages[0].content.length); Track.set('tool_schema_chars', JSON.stringify(tools).length);
     for (let round = 0; round < 6; round++) {
+      Track.bump('rounds');
       const j = await Compat.run('o|' + ep.url + '|' + ep.model, openaiGen(max, ep.official), v => http(ep.url, { method: 'POST', headers: ep.headers, timeout: 45000, body: { model: ep.model, messages, tools, ...v } }));
+      Track.mark('brain_first'); Track.set('brain_first_ms', Track.cur && Track.cur.marks.brain_first);
       const m = j && j.choices && j.choices[0] && j.choices[0].message;
       if (!m) throw new Error('The AI server gave no answer');
       if (!m.tool_calls || !m.tool_calls.length) return String(m.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim() || 'Done.';

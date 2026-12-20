@@ -94,6 +94,7 @@ const DEFAULT_CFG = () => ({
   },
   proactive: { brief: true, briefFrom: '06:00', briefTo: '12:00', meetSpeak: true, meetMin: 5, suggest: true, suggestAt: '21:00', suggestMode: 'movie' },
   auto: { sunset: '', bedtime: '', meeting: true },
+  track: true,
   prefs: { idle: 45, nightFrom: '23:00', nightTo: '07:00', h24: false, ampm: true, focus: 25, accent: 'mist', level: 'fill', tapOutside: true, haptics: true, clockFont: 'tall' },
   fav: { colors: ['#ffd2a0', '#ff9a4d', '#ffffff', '#a8c8ff', '#4d6bff', '#a46bff', '#ff4f7b', '#ff3b1f'], effects: ['Solid', 'Breathe', 'Aurora', 'Colorloop', 'Rainbow', 'Fire 2012', 'Pacifica', 'Candle'] }
 });

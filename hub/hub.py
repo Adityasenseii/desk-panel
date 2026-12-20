@@ -10,6 +10,7 @@
 Start:  python hub.py      (listens on port 8765)
 """
 import asyncio
+import csv
 import base64
 import hashlib
 import hmac as hmaclib
@@ -23,7 +24,7 @@ import time
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -573,6 +574,42 @@ class TtsIn(BaseModel):
     text: str
     voice: str = "bm_george"
     speed: float = 1.0
+
+
+# ---------------------------------------------------------------- command log
+# One CSV of every command the panel handled, appended to forever, so runs on different
+# models and voices can be compared later. The phone keeps rows until this accepts them.
+LOG_DIR = Path.home() / "desk-panel-logs"
+LOG_CSV = LOG_DIR / "commands.csv"
+_log_lock = threading.Lock()
+
+
+@app.post("/log")
+def log_rows(payload: dict = Body(...)):
+    cols = payload.get("cols") or []
+    rows = payload.get("rows") or []
+    if not cols or not isinstance(rows, list):
+        raise HTTPException(status_code=400, detail="cols and rows required")
+    with _log_lock:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        new = not LOG_CSV.exists() or LOG_CSV.stat().st_size == 0
+        with LOG_CSV.open("a", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+            if new:
+                w.writeheader()
+            for r in rows:
+                if isinstance(r, dict):
+                    w.writerow(r)
+    return {"ok": True, "written": len(rows), "file": str(LOG_CSV)}
+
+
+@app.get("/log")
+def log_info():
+    if not LOG_CSV.exists():
+        return {"rows": 0, "file": str(LOG_CSV)}
+    with LOG_CSV.open(encoding="utf-8") as f:
+        n = max(0, sum(1 for _ in f) - 1)
+    return {"rows": n, "file": str(LOG_CSV), "bytes": LOG_CSV.stat().st_size}
 
 
 @app.get("/tts/status")

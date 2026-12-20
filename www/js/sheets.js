@@ -362,6 +362,10 @@ const SEC = {
   about() {
     const names = { wled: 'LED strip', hyp: 'Screen sync', bulb: 'Bulb', hub: 'PC hub', mon: 'Monitor', tv: 'Projector', cal: 'Calendar', wx: 'Weather' };
     return `<div class="group"><div class="gt">Connections</div><div class="box">${Object.entries(names).map(([k, n]) => { const h = Health[k]; return `<div class="conn"><span class="dot ${h ? dotFor(h.state) : ''}"></span><div><div class="nm">${n}</div><div class="ds">${h ? (h.state === 'ok' ? 'Working · checked ' + ago(h.at) + ' ago' : esc(h.msg)) : 'Not checked yet'}</div></div></div>`; }).join('')}</div></div>
+      <div class="group"><div class="gt">Command log</div>
+        <p class="note">Every command is timed — how long the phone took to hear it, the brain to answer, and the voice to speak the first word — and written to <b>desk-panel-logs/commands.csv</b> on the PC hub, so runs on different models and voices can be compared afterwards.${cfg.hub.url ? '' : ' Set up the PC hub to collect it.'}</p>
+        ${row('Time every command', tgl('pref', cfg.track !== false, 'Command log', 'track'), 'Adds no delay; rows wait on the phone while the laptop is asleep.')}
+        <div class="btnrow"><button class="btn" data-a="log-copy">Copy as CSV${Track.rows.length ? ' (' + Track.rows.length + ' waiting)' : ''}</button><button class="btn" data-a="log-send">Send to hub</button><button class="btn danger" data-a="log-clear">Clear</button></div>${resDiv('log')}</div>
       <div class="group"><div class="gt">Diagnostics</div>
         <p class="note">If the app ever closes by itself, this shows why (from Android’s own records), so it can be fixed instead of guessed at.${Voice.piperOff ? ' Piper is paused for now after stopping twice; the next voice is used.' : ''}</p>
         ${sheet.diag ? `<textarea class="diag" readonly rows="10">${esc(sheet.diag)}</textarea>
@@ -614,6 +618,9 @@ const A = {
   },
   'pf-del': el => { cfg.portfolio.holdings.splice(+el.dataset.k, 1); Store.save(); },
   'diag-load': async () => { sheet.diag = await diagReport(); },
+  'log-copy': () => { copyText(Track.csv()).then(ok => setRes('log', ok ? `Copied ${Track.rows.length} rows as CSV.` : 'Could not copy.')); },
+  'log-send': async () => { await Track.flush(); setRes('log', Track.rows.length ? Track.rows.length + ' rows still waiting — is the hub awake?' : 'Sent. The CSV is in desk-panel-logs on the laptop.'); },
+  'log-clear': () => { Track.clear(); setRes('log', 'Cleared the rows held on the phone. The CSV on the laptop is untouched.'); },
   'diag-copy': () => { copyText(sheet.diag || '').then(ok => setRes('diag', ok ? 'Copied. Paste it into the chat with Claude.' : 'Select the text above and copy it.', ok ? 'ok' : '')); },
   'diag-clear': async () => { try { if (PL.DeskSystem && PL.DeskSystem.clearDiagnostics) await PL.DeskSystem.clearDiagnostics(); } catch (e) {} Voice.piperCrashes = []; sheet.diag = null; toast('Cleared'); },
   'meet-min': el => { cfg.proactive.meetMin = +el.dataset.k; Store.save(); },
@@ -681,7 +688,7 @@ const A = {
   'sym-custom': async () => { const s = fv('_symS').toUpperCase(); if (!s) return; setRes('sym', 'Checking ' + s + '…'); try { const msg = await Markets.test(s); cfg.markets.symbols.push({ s, n: fv('_symN') || s }); Store.save(); setRes('sym', 'Added · ' + msg, 'ok'); Markets.load().then(renderAll); } catch (e) { setRes('sym', 'Could not find ' + s + '. ' + explain(e), 'err'); } },
   'sym-del': el => { cfg.markets.symbols.splice(+el.dataset.k, 1); Store.save(); }
 };
-const NO_RENDER = new Set(['ai-test', 'mem-teach', 'diag-copy', 'tts-hear', 'tts-prep', 'tts-sys', 'home', 'test', 'wx-search', 'wiz-find', 'mon-list', 'tv-pair', 'tv-pair-finish', 'discover', 'close', 'back', 'sheet', 'clock', 'today', 'voice', 'sym-custom', 'details', 'settings-sec']);
+const NO_RENDER = new Set(['ai-test', 'mem-teach', 'diag-copy', 'log-copy', 'log-send', 'tts-hear', 'tts-prep', 'tts-sys', 'home', 'test', 'wx-search', 'wiz-find', 'mon-list', 'tv-pair', 'tv-pair-finish', 'discover', 'close', 'back', 'sheet', 'clock', 'today', 'voice', 'sym-custom', 'details', 'settings-sec']);
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]'); if (!el || el.disabled) return;
   const a = el.dataset.a;
